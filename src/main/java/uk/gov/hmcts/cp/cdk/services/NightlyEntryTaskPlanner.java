@@ -48,8 +48,15 @@ class NightlyEntryTaskPlanner {
 
     /* package */
     List<CaseDispatch> plan(final LocalDate today, final List<HearingCaseForDay> matchedHearingCases) {
-        // One pass: dedup case ids (map keys) and keep each case's nearest hearing date (map value).
-        // A null hearing date is tolerated so a dateless case is still planned (sorted/priced last).
+        return planForCases(today, nearestHearingByCase(matchedHearingCases));
+    }
+
+    /**
+     * One pass: dedup case ids (map keys) and keep each case's nearest hearing date (map value), in
+     * first-seen order. A null hearing date is tolerated so a dateless case is still planned (sorted/priced last).
+     */
+    /* package */
+    static Map<UUID, LocalDate> nearestHearingByCase(final List<HearingCaseForDay> matchedHearingCases) {
         final Map<UUID, LocalDate> nearestHearingByCase = new LinkedHashMap<>();
         for (final HearingCaseForDay hearingCase : matchedHearingCases) {
             if (nonNull(hearingCase.prosecutionCases())) {
@@ -59,7 +66,15 @@ class NightlyEntryTaskPlanner {
                 }
             }
         }
+        return nearestHearingByCase;
+    }
 
+    /**
+     * DD-43978 hand-over entry point: same policy as {@link #plan(LocalDate, List)} for cases already
+     * deduplicated, given as caseId → nearest hearing date in insertion order.
+     */
+    /* package */
+    List<CaseDispatch> planForCases(final LocalDate today, final Map<UUID, LocalDate> nearestHearingByCase) {
         final Priority priorityCfg = schedulerProperties.getNightlyDiscovery().getPriority();
         final List<UUID> orderedCaseIds = priorityCfg.isEnabled()
                 ? nearestHearingByCase.entrySet().stream()

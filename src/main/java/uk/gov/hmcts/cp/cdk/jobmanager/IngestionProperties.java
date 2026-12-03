@@ -9,6 +9,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class IngestionProperties {
 
     private final Retry retry = new Retry();
+    private final DocumentBatchDispatch documentBatchDispatch = new DocumentBatchDispatch();
+    private final DocumentBatch documentBatch = new DocumentBatch();
     private int corePoolSize = 25;
     private int maxPoolSize = 30;
     private int queueCapacity = 128;
@@ -39,6 +41,40 @@ public class IngestionProperties {
 
     public Retry getRetry() {
         return retry;
+    }
+
+    public DocumentBatchDispatch getDocumentBatchDispatch() {
+        return documentBatchDispatch;
+    }
+
+    public DocumentBatch getDocumentBatch() {
+        return documentBatch;
+    }
+
+    /** {@code cdk.ingestion.document-batch-dispatch.*} – DD-43978 nightly batch toggle. */
+    public static class DocumentBatchDispatch {
+        private boolean enabled;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(final boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
+    /** {@code cdk.ingestion.document-batch.*} – DD-43978 batch size (case IDs per Progression call). */
+    public static class DocumentBatch {
+        private int size = 50;
+
+        public int getSize() {
+            return size;
+        }
+
+        public void setSize(final int size) {
+            this.size = size;
+        }
     }
 
     public static class Retry {

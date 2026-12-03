@@ -16,6 +16,8 @@ import uk.gov.hmcts.cp.cdk.clients.hearing.HearingClient;
 import uk.gov.hmcts.cp.cdk.clients.hearing.dto.HearingCaseForDay;
 import uk.gov.hmcts.cp.cdk.domain.DiscoverySchedulerConfiguration;
 import uk.gov.hmcts.cp.cdk.domain.ScheduledIngestionRequest;
+import uk.gov.hmcts.cp.cdk.jobmanager.IngestionProperties;
+import uk.gov.hmcts.cp.cdk.repo.DocumentFetchBatchRepository;
 import uk.gov.hmcts.cp.cdk.repo.DiscoverySchedulerConfigurationRepository;
 import uk.gov.hmcts.cp.cdk.repo.ScheduledIngestionRequestRepository;
 import uk.gov.hmcts.cp.cdk.scheduler.SchedulerProperties;
@@ -63,6 +65,9 @@ class DiscoveryServiceTest {
 
     @Mock
     private Environment environment;
+
+    @Mock
+    private DocumentFetchBatchRepository documentFetchBatchRepository;
 
     private DiscoveryService discoveryService;
 
@@ -622,7 +627,8 @@ class DiscoveryServiceTest {
         return new DiscoveryService(
                 jobManagerService, scheduledIngestionRequestRepository, discoverySchedulerConfigurationRepository,
                 hearingDaysCalculator, hearingClient, hearingCaseWhitelistSelector, nightlyEntryTaskPlanner,
-                schedulerProperties, environment, isHearingForCasesEnabled);
+                schedulerProperties, environment, isHearingForCasesEnabled,
+                new IngestionProperties(), documentFetchBatchRepository);
     }
 
     private DiscoverySchedulerConfiguration mockConfiguration() {

@@ -28,6 +28,8 @@ import jakarta.json.Json;
 import jakarta.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
@@ -208,5 +210,28 @@ class JobManagerServiceTest {
         // then — the 2-arg overload stamps the default priority explicitly
         verify(executor).executeWith(captor.capture());
         assertThat(captor.getValue().getPriority()).isEqualTo(JobPriority.DEFAULT);
+    }
+
+    // ----- DD-43978 dispatch methods (UT-51) -----
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FETCH_DOCUMENTS_BATCH", "AWAIT_DOCUMENT_FETCH_BATCHES", "RETRIEVE_MATERIAL_AND_UPLOAD"})
+    void dd43978Dispatch_stampsTaskNameStartTimePriorityAndJobData(final String taskName) {
+        final ZonedDateTime startTime = ZonedDateTime.now().plusMinutes(3);
+        final JsonObject jobData = Json.createObjectBuilder().add("runId", randomUUID().toString()).build();
+
+        switch (taskName) {
+            case "FETCH_DOCUMENTS_BATCH" -> jobManagerService.dispatchFetchDocumentsBatch(jobData, startTime, 7);
+            case "AWAIT_DOCUMENT_FETCH_BATCHES" -> jobManagerService.dispatchAwaitDocumentFetchBatches(jobData, startTime, 7);
+            default -> jobManagerService.dispatchRetrieveMaterialAndUpload(jobData, startTime, 7);
+        }
+
+        verify(executor).executeWith(captor.capture());
+        final ExecutionInfo info = captor.getValue();
+        assertThat(info.getAssignedTaskName()).isEqualTo(taskName);
+        assertThat(info.getAssignedTaskStartTime()).isEqualTo(startTime);
+        assertThat(info.getPriority()).isEqualTo(7);
+        assertThat(info.getJobData()).isEqualTo(jobData);
+        assertThat(info.getExecutionStatus()).isEqualTo(ExecutionStatus.STARTED);
     }
 }

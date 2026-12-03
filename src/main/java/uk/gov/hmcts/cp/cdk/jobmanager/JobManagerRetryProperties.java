@@ -10,6 +10,8 @@ public class JobManagerRetryProperties {
     private RetryConfig defaultRetry = new RetryConfig();
     private RetryConfig verifyDocumentStatus = new RetryConfig();
     private RetryConfig questionsRetry = new RetryConfig();
+    private RetryConfig fetchDocumentsBatch = new RetryConfig();
+    private RetryConfig fetchBatchesAwait = new RetryConfig();
 
     public RetryConfig getDefaultRetry() {
         return defaultRetry;
@@ -33,6 +35,22 @@ public class JobManagerRetryProperties {
 
     public void setQuestionsRetry(final RetryConfig questionsRetry) {
         this.questionsRetry = questionsRetry;
+    }
+
+    public RetryConfig getFetchDocumentsBatch() {
+        return fetchDocumentsBatch;
+    }
+
+    public void setFetchDocumentsBatch(final RetryConfig fetchDocumentsBatch) {
+        this.fetchDocumentsBatch = fetchDocumentsBatch;
+    }
+
+    public RetryConfig getFetchBatchesAwait() {
+        return fetchBatchesAwait;
+    }
+
+    public void setFetchBatchesAwait(final RetryConfig fetchBatchesAwait) {
+        this.fetchBatchesAwait = fetchBatchesAwait;
     }
 
     public static class RetryConfig {

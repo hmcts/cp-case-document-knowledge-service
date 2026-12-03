@@ -23,6 +23,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -33,7 +34,11 @@ import org.junit.jupiter.api.Test;
  * downstream execution calls the court-document-search API for all defendants on the
  * case. The docker-compose stack overrides the cron to fire every 30 seconds so tests
  * complete well under a minute.
+ *
+ * <p>DD-43978: asserts today's per-case CHECK path, so it runs only in the toggle-off integration run
+ * ({@code integrationToggleOff}, {@code CP_CDK_INGESTION_DOCUMENT_BATCH_DISPATCH_ENABLED=false}).
  */
+@Tag("toggle-off")
 class NightlyDiscoverySchedulerLiveTest extends AbstractHttpLiveTest {
 
     private static final String LOCK_NAME = "nightlyDiscoveryScheduler";
@@ -121,6 +126,10 @@ class NightlyDiscoverySchedulerLiveTest extends AbstractHttpLiveTest {
                     .withQueryParam("caseId", equalTo(caseId.toString()))))
                     .as("court-document-search API must be called for all defendants on the whitelisted matched hearing case caseId=%s", caseId)
                     .isNotEmpty();
+            // DD-43978: proves this run has the toggle off — a batch of one would make the same call
+            assertThat(documentFetchBatchRowsFor(caseId))
+                    .as("toggle off: nightly creates per-case CHECK jobs, no document_fetch_batch rows")
+                    .isZero();
         } finally {
             deleteDiscoverySchedulerConfiguration(configurationId);
         }
@@ -140,6 +149,18 @@ class NightlyDiscoverySchedulerLiveTest extends AbstractHttpLiveTest {
             ps.setInt(5, 1);
             ps.setBoolean(6, true);
             ps.executeUpdate();
+        }
+    }
+
+    private int documentFetchBatchRowsFor(final UUID caseId) throws SQLException {
+        try (Connection conn = openConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM document_fetch_batch WHERE cases @> ?::jsonb")) {
+            ps.setString(1, "[{\"caseId\":\"" + caseId + "\"}]");
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
         }
     }
 

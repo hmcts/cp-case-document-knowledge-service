@@ -126,4 +126,44 @@ public class ProgressionClientImpl implements ProgressionClient {
                 .toList();
     }
 
+
+    @Override
+    public List<LatestMaterialInfo> getCourtDocumentsForCases(final List<UUID> caseIds, final String userId) {
+        final String joinedCaseIds = caseIds.stream().map(UUID::toString).collect(Collectors.joining(","));
+        final URI uri = UriComponentsBuilder
+                .fromPath(courtDocsPath)
+                .queryParam("caseId", joinedCaseIds)
+                .build()
+                .toUri();
+
+        final CourtDocumentSearchResponse response = restClient.get()
+                .uri(uri)
+                .header(cppuidHeader, userId)
+                .header(HttpHeaders.ACCEPT, acceptForCourtDocSearch)
+                .retrieve()
+                .body(CourtDocumentSearchResponse.class);
+
+        if (response == null || response.documentIndices() == null || response.documentIndices().isEmpty()) {
+            return List.of();
+        }
+
+        // latest material per (case, defendant): the same defendant ID can appear on two cases of a batch
+        return response.documentIndices().stream()
+                .map(mapper::mapToLatestMaterialInfo)
+                .flatMap(Optional::stream)
+                .filter(info -> info.defendantId() != null && firstCaseId(info) != null)
+                .collect(Collectors.toMap(
+                        info -> firstCaseId(info) + "|" + info.defendantId(),
+                        Function.identity(),
+                        BinaryOperator.maxBy(Comparator.comparing(LatestMaterialInfo::uploadDateTime,
+                                Comparator.nullsFirst(Comparator.naturalOrder())))
+                ))
+                .values()
+                .stream()
+                .toList();
+    }
+
+    private static String firstCaseId(final LatestMaterialInfo info) {
+        return info.caseIds() == null || info.caseIds().isEmpty() ? null : info.caseIds().get(0);
+    }
 }

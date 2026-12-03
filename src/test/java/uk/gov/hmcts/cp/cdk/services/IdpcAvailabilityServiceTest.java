@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.cdk.services;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import uk.gov.hmcts.cp.cdk.clients.progression.ProgressionClient;
@@ -395,5 +396,30 @@ class IdpcAvailabilityServiceTest {
                 .doesNotContain(materialName)
                 .doesNotContain(defendantId.toString())
                 .doesNotContain(courtDocumentId.toString());
+    }
+    // ----- DD-43978: findNewIdpcDocuments (04-test-specs §3, UT-04) -----
+
+    @Test
+    @DisplayName("UT-04: findNewIdpcDocuments returns only materials the resolver does not hold; select only")
+    void ut16_findNewIdpcDocuments_returnsUnheldOnly_andNeverWrites() {
+        final LatestMaterialInfo held = syntheticMaterial(UUID.randomUUID());
+        final LatestMaterialInfo fresh = syntheticMaterial(UUID.randomUUID());
+        when(documentIdResolver.resolveExistingDocIdForDefendant(
+                caseId, UUID.fromString(held.materialId()), UUID.fromString(held.defendantId())))
+                .thenReturn(Optional.of(UUID.randomUUID()));
+        when(documentIdResolver.resolveExistingDocIdForDefendant(
+                caseId, UUID.fromString(fresh.materialId()), UUID.fromString(fresh.defendantId())))
+                .thenReturn(Optional.empty());
+
+        final List<LatestMaterialInfo> result = service.findNewIdpcDocuments(caseId, List.of(held, fresh));
+
+        assertThat(result).containsExactly(fresh);
+        verifyNoInteractions(caseDocumentRepository, progressionClient);
+    }
+
+    private LatestMaterialInfo syntheticMaterial(final UUID defendantId) {
+        return new LatestMaterialInfo(List.of(caseId.toString()), "doc-type", "desc",
+                UUID.randomUUID().toString(), "SYNTHETIC-MATERIAL-NAME", ZonedDateTime.now(),
+                UUID.randomUUID().toString(), defendantId.toString());
     }
 }

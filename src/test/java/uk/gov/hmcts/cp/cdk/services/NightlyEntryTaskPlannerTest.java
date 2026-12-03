@@ -9,7 +9,9 @@ import uk.gov.hmcts.cp.cdk.services.NightlyEntryTaskPlanner.CaseDispatch;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import ch.qos.logback.classic.Level;
@@ -188,6 +190,43 @@ class NightlyEntryTaskPlannerTest {
 
         assertThat(plan).extracting(CaseDispatch::caseId).containsExactly(dated, dateless); // null sorts last
         assertThat(plan).extracting(CaseDispatch::priority).containsExactly(2, 10); // dateless -> DEFAULT
+    }
+
+    // ----- DD-43978: planForCases (UT-14) -----
+
+    @Test
+    void planForCases_yieldsSamePlanAsPlan_forEquivalentInput_withStaggerAndPriorityOn() {
+        final UUID far = UUID.randomUUID();
+        final UUID mid = UUID.randomUUID();
+        final UUID near = UUID.randomUUID();
+        final UUID dateless = UUID.randomUUID();
+        final SchedulerProperties props = baseProps();
+        props.getNightlyDiscovery().getStagger().setEnabled(true);
+        props.getNightlyDiscovery().getStagger().setCasesPerMinute(2.0);
+        props.getNightlyDiscovery().getStagger().setMaxWindow(Duration.ofHours(8));
+        props.getNightlyDiscovery().getPriority().setEnabled(true);
+        props.getNightlyDiscovery().getPriority().setHighest(2);
+        final NightlyEntryTaskPlanner planner = new NightlyEntryTaskPlanner(props);
+
+        final List<CaseDispatch> viaPlan = planner.plan(today, List.of(
+                hearingCaseOn(today.plusDays(2), far),
+                hearingCaseOn(today.plusDays(1), mid),
+                hearingCaseOn(today, near),
+                new HearingCaseForDay(UUID.randomUUID(), UUID.randomUUID(), null, UUID.randomUUID(), List.of(dateless))));
+        final Map<UUID, LocalDate> byCase = new LinkedHashMap<>();
+        byCase.put(far, today.plusDays(2));
+        byCase.put(mid, today.plusDays(1));
+        byCase.put(near, today);
+        byCase.put(dateless, null);
+        final List<CaseDispatch> viaPlanForCases = planner.planForCases(today, byCase);
+
+        assertThat(viaPlanForCases).extracting(CaseDispatch::caseId)
+                .containsExactlyElementsOf(viaPlan.stream().map(CaseDispatch::caseId).toList());
+        assertThat(viaPlanForCases).extracting(CaseDispatch::priority)
+                .containsExactlyElementsOf(viaPlan.stream().map(CaseDispatch::priority).toList());
+        for (int i = 1; i < viaPlan.size(); i++) {
+            assertThat(delta(viaPlanForCases, 0, i)).isEqualTo(delta(viaPlan, 0, i));
+        }
     }
 
     private static Duration delta(final List<CaseDispatch> plan, final int from, final int to) {

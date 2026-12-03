@@ -1,7 +1,10 @@
 package uk.gov.hmcts.cp.cdk.services;
 
+import static uk.gov.hmcts.cp.cdk.jobmanager.TaskNames.AWAIT_DOCUMENT_FETCH_BATCHES;
 import static uk.gov.hmcts.cp.cdk.jobmanager.TaskNames.CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS;
+import static uk.gov.hmcts.cp.cdk.jobmanager.TaskNames.FETCH_DOCUMENTS_BATCH;
 import static uk.gov.hmcts.cp.cdk.jobmanager.TaskNames.GET_CASES_FOR_HEARING;
+import static uk.gov.hmcts.cp.cdk.jobmanager.TaskNames.RETRIEVE_MATERIAL_AND_UPLOAD;
 import static uk.gov.hmcts.cp.cdk.jobmanager.support.JobManagerKeys.Params.REQUEST_ID;
 import static uk.gov.hmcts.cp.taskmanager.domain.ExecutionInfo.executionInfo;
 
@@ -145,6 +148,37 @@ public class JobManagerService implements IngestionProcessor {
                                                                  final int priority) {
         final ExecutionInfo executionInfo = executionInfo()
                 .withAssignedTaskName(CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS)
+                .withAssignedTaskStartTime(assignedTaskStartTime)
+                .withPriority(priority)
+                .withJobData(jobData)
+                .withExecutionStatus(ExecutionStatus.STARTED)
+                .build();
+
+        executor.executeWith(executionInfo);
+    }
+
+    /* package */
+    void dispatchFetchDocumentsBatch(final JsonObject jobData, final ZonedDateTime assignedTaskStartTime,
+                                     final int priority) {
+        dispatch(FETCH_DOCUMENTS_BATCH, jobData, assignedTaskStartTime, priority);
+    }
+
+    /* package */
+    void dispatchAwaitDocumentFetchBatches(final JsonObject jobData, final ZonedDateTime assignedTaskStartTime,
+                                           final int priority) {
+        dispatch(AWAIT_DOCUMENT_FETCH_BATCHES, jobData, assignedTaskStartTime, priority);
+    }
+
+    /** DD-43978: RETRIEVE_MATERIAL_AND_UPLOAD with the planner's start time and priority (hand-over). */
+    public void dispatchRetrieveMaterialAndUpload(final JsonObject jobData, final ZonedDateTime assignedTaskStartTime,
+                                                  final int priority) {
+        dispatch(RETRIEVE_MATERIAL_AND_UPLOAD, jobData, assignedTaskStartTime, priority);
+    }
+
+    private void dispatch(final String taskName, final JsonObject jobData, final ZonedDateTime assignedTaskStartTime,
+                          final int priority) {
+        final ExecutionInfo executionInfo = executionInfo()
+                .withAssignedTaskName(taskName)
                 .withAssignedTaskStartTime(assignedTaskStartTime)
                 .withPriority(priority)
                 .withJobData(jobData)
