@@ -363,9 +363,11 @@ tasks.register('integration', Test) {
     }
 }
 // DD-43978: the main run has the batch toggle on and skips `toggle-off` tests; this run starts the stack
-// again with the toggle off and runs only those tests. check/build need both.
+// again with the toggle off and runs only those tests. It hangs off `integration` (finalizedBy), so
+// `gradle integration` runs both, and `-x integration` (as the CodeQL/DAST workflows use) skips both.
 tasks.named('integration') {
     useJUnitPlatform { excludeTags 'toggle-off' }
+    finalizedBy tasks.named('integrationToggleOff')
 }
 tasks.register('integrationToggleOff', Test) {
     description = "Runs the toggle-off integration tests (DD-43978 batch dispatch disabled) against docker-compose"
@@ -391,8 +393,8 @@ tasks.named('toggleOffComposeUp') { mustRunAfter tasks.named('composeDown') }
 tasks.named('processIntegrationTestResources') {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
-tasks.named('build') { dependsOn tasks.named('test'), tasks.named('integration'), tasks.named('integrationToggleOff') }
-tasks.named('check') { dependsOn tasks.named('integration'), tasks.named('integrationToggleOff') }
+tasks.named('build') { dependsOn tasks.named('test'), tasks.named('integration') }
+tasks.named('check') { dependsOn tasks.named('integration') }
 
 /* ------------ Publishing (GitHub releases safe) ------------ */
 def githubActor = project.findProperty("github.actor") ?: System.getenv("GITHUB_ACTOR")

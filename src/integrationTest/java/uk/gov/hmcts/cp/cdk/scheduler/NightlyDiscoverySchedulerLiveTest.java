@@ -158,8 +158,7 @@ class NightlyDiscoverySchedulerLiveTest extends AbstractHttpLiveTest {
                      "SELECT COUNT(*) FROM document_fetch_batch WHERE cases @> ?::jsonb")) {
             ps.setString(1, "[{\"caseId\":\"" + caseId + "\"}]");
             try (ResultSet rs = ps.executeQuery()) {
-                rs.next();
-                return rs.getInt(1);
+                return rs.next() ? rs.getInt(1) : 0;
             }
         }
     }
