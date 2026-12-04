@@ -4,6 +4,7 @@ import uk.gov.hmcts.cp.cdk.clients.common.CQRSClientProperties;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.CourtDocumentSearchResponse;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.LatestMaterialInfo;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.UrlResponse;
+import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionBatchDtoMapper;
 import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionDtoMapper;
 
 import java.net.URI;
@@ -29,6 +30,8 @@ public class ProgressionClientImpl implements ProgressionClient {
     private final RestClient restClient;
     private final String cppuidHeader;
     private final ProgressionDtoMapper mapper;
+    private final ProgressionBatchDtoMapper batchMapper;
+    private final String idpcDocumentTypeId;
     private final String courtDocsPath;
     private final String materialContentPath;
     private final String acceptForCourtDocSearch;
@@ -38,10 +41,13 @@ public class ProgressionClientImpl implements ProgressionClient {
     public ProgressionClientImpl(final @Qualifier("cqrsRestClient") RestClient restClient,
                                  final CQRSClientProperties rootProps,
                                  final ProgressionClientConfig props,
-                                 final ProgressionDtoMapper mapper) {
+                                 final ProgressionDtoMapper mapper,
+                                 final ProgressionBatchDtoMapper batchMapper) {
         this.restClient = Objects.requireNonNull(restClient, "restClient");
         this.cppuidHeader = Objects.requireNonNull(rootProps.headers().cjsCppuid(), "cjsCppuidHeader");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
+        this.batchMapper = Objects.requireNonNull(batchMapper, "batchMapper");
+        this.idpcDocumentTypeId = Objects.requireNonNull(props.docTypeId(), "docTypeId");
         this.courtDocsPath = Objects.requireNonNull(props.courtDocsPath(), "courtDocsPath");
         this.materialContentPath = Objects.requireNonNull(props.materialContentPath(), "materialContentPath");
         this.acceptForCourtDocSearch = Objects.requireNonNull(props.acceptForCourtDocSearch(), "acceptForCourtDocSearch");
@@ -126,4 +132,46 @@ public class ProgressionClientImpl implements ProgressionClient {
                 .toList();
     }
 
+
+    @Override
+    public List<LatestMaterialInfo> getCourtDocumentsForCases(final List<UUID> caseIds, final String userId) {
+        final String joinedCaseIds = caseIds.stream().map(UUID::toString).collect(Collectors.joining(","));
+        final URI uri = UriComponentsBuilder
+                .fromPath(courtDocsPath)
+                .queryParam("caseId", joinedCaseIds)
+                .queryParam("documentTypeId", idpcDocumentTypeId)
+                .build()
+                .toUri();
+
+        final CourtDocumentSearchResponse response = restClient.get()
+                .uri(uri)
+                .header(cppuidHeader, userId)
+                .header(HttpHeaders.ACCEPT, acceptForCourtDocSearch)
+                .retrieve()
+                .body(CourtDocumentSearchResponse.class);
+
+        if (response == null || response.documentIndices() == null || response.documentIndices().isEmpty()) {
+            return List.of();
+        }
+
+        // Progression has already filtered to the IDPC type (documentTypeId), so the batch mapper does not re-check it.
+        // latest material per (case, defendant): the same defendant ID can appear on two cases of a batch
+        return response.documentIndices().stream()
+                .map(batchMapper::mapToLatestMaterialInfo)
+                .flatMap(Optional::stream)
+                .filter(info -> info.defendantId() != null && firstCaseId(info) != null)
+                .collect(Collectors.toMap(
+                        info -> firstCaseId(info) + "|" + info.defendantId(),
+                        Function.identity(),
+                        BinaryOperator.maxBy(Comparator.comparing(LatestMaterialInfo::uploadDateTime,
+                                Comparator.nullsFirst(Comparator.naturalOrder())))
+                ))
+                .values()
+                .stream()
+                .toList();
+    }
+
+    private static String firstCaseId(final LatestMaterialInfo info) {
+        return info.caseIds() == null || info.caseIds().isEmpty() ? null : info.caseIds().get(0);
+    }
 }

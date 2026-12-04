@@ -9,6 +9,8 @@ public final class TaskNames {
     public static final String CHECK_ALL_DOCUMENTS_INGESTION_STATUS = "CHECK_ALL_DOCUMENTS_INGESTION_STATUS";
     public static final String GENERATE_ANSWER_FOR_QUERY = "GENERATE_ANSWER_FOR_QUERY";
     public static final String CHECK_STATUS_OF_ANSWER_GENERATION = "CHECK_STATUS_OF_ANSWER_GENERATION";
+    public static final String FETCH_DOCUMENTS_BATCH = "FETCH_DOCUMENTS_BATCH";
+    public static final String AWAIT_DOCUMENT_FETCH_BATCHES = "AWAIT_DOCUMENT_FETCH_BATCHES";
 
     private TaskNames() {
 

@@ -8,7 +8,12 @@ import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.apache.http.HttpStatus.SC_OK;
 
+import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
+
+import com.github.tomakehurst.wiremock.stubbing.StubMapping;
 
 public class HearingQueryApiStub {
 
@@ -67,6 +72,31 @@ public class HearingQueryApiStub {
                                   "prosecutionCases":["%s"]
                                 }]}"""
                                 .formatted(courtCentreId, courtRoomId, UUID.randomUUID(), caseId))
+                ));
+    }
+
+    /**
+     * DD-43978: one hearing (tomorrow) listing all the given cases, at priority 1 so it wins over the
+     * seeded catch-all. Returns the mapping so the test can remove it.
+     */
+    public static StubMapping stubGetHearingCasesForDayReturnsCases(final String courtCentreId, final String courtRoomId,
+                                                                    final List<String> caseIds) {
+        final String cases = caseIds.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(","));
+        return stubFor(get(urlPathEqualTo(HEARING_CASES_FOR_DAY_PATH))
+                .atPriority(1)
+                .withQueryParam(DATE, matching(".*"))
+                .willReturn(aResponse()
+                        .withStatus(SC_OK)
+                        .withHeader(CONTENT_TYPE, APPLICATION_JSON)
+                        .withBody("""
+                                {"hearingCases":[{
+                                  "courtCentreId":"%s",
+                                  "courtRoomId":"%s",
+                                  "hearingDate":"%s",
+                                  "hearingId":"%s",
+                                  "prosecutionCases":[%s]
+                                }]}"""
+                                .formatted(courtCentreId, courtRoomId, LocalDate.now().plusDays(1), UUID.randomUUID(), cases))
                 ));
     }
 }

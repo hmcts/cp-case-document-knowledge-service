@@ -20,6 +20,11 @@ public final class JobManagerKeys {
     public static final String CTX_QUERY_PROMPT_VERSION = "queryPromptVersion";
 
     public static final String CTX_ANSWER_RETRY_COUNT = "answerRetryCount";
+    // DD-43978 nightly batch document fetch
+    public static final String CTX_RUN_ID = "runId";
+    public static final String CTX_BATCH_NUMBER = "batchNumber";
+    public static final String CTX_BATCH_COUNT = "batchCount";
+    public static final String CTX_CASE_IDS_ARRAY = "caseIds";
 
 
     public static final class Params {

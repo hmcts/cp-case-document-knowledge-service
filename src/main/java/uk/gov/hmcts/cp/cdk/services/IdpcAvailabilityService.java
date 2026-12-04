@@ -114,21 +114,41 @@ public class IdpcAvailabilityService {
         return newDocuments;
     }
 
+    /**
+     * DD-43978 select-only step: returns the materials not already held for their (case, defendant).
+     * Never writes to {@code case_documents}.
+     */
+    public List<LatestMaterialInfo> findNewIdpcDocuments(final UUID caseId, final List<LatestMaterialInfo> materials) {
+        return materials.stream()
+                .filter(info -> documentIdResolver.resolveExistingDocIdForDefendant(
+                        caseId, fromString(info.materialId()), fromString(info.defendantId())).isEmpty())
+                .toList();
+    }
+
     private void persistCaseDocument(final UUID docId, final UUID caseId, final LatestMaterialInfo info) {
-        final CaseDocument entity = new CaseDocument();
-        entity.setDocId(docId);
-        entity.setCaseId(caseId);
-        entity.setMaterialId(fromString(info.materialId()));
-        entity.setDocName(IDPC);
-        entity.setBlobUri(DEFAULT_BLOB_URI);
-        entity.setCreatedAt(utcNow());
-        entity.setIngestionPhase(DocumentIngestionPhase.WAITING_FOR_UPLOAD);
-        entity.setDefendantId(fromString(info.defendantId()));
-        entity.setCourtdocId(fromString(info.courtDocumentId()));
+        final CaseDocument entity = newPlaceholder(docId, caseId, info.materialId(), info.defendantId(),
+                info.courtDocumentId());
 
         caseDocumentRepository.saveAndFlush(entity);
 
         log.info("Saved CaseDocument placeholder docId={}, caseId={}, materialId={}, ingestionPhase={}",
                 docId, caseId, info.materialId(), DocumentIngestionPhase.WAITING_FOR_UPLOAD);
+    }
+
+    /** The {@code WAITING_FOR_UPLOAD} IDPC placeholder, shared with the DD-43978 hand-over. */
+    /* package */
+    static CaseDocument newPlaceholder(final UUID docId, final UUID caseId, final String materialId,
+                                       final String defendantId, final String courtDocumentId) {
+        final CaseDocument entity = new CaseDocument();
+        entity.setDocId(docId);
+        entity.setCaseId(caseId);
+        entity.setMaterialId(fromString(materialId));
+        entity.setDocName(IDPC);
+        entity.setBlobUri(DEFAULT_BLOB_URI);
+        entity.setCreatedAt(utcNow());
+        entity.setIngestionPhase(DocumentIngestionPhase.WAITING_FOR_UPLOAD);
+        entity.setDefendantId(fromString(defendantId));
+        entity.setCourtdocId(fromString(courtDocumentId));
+        return entity;
     }
 }

@@ -332,7 +332,15 @@ dockerCompose {
     projectName = "${rootProject.name}-it".replaceAll('[^A-Za-z0-9]', '')
     useDockerComposeV2 = true
     dockerExecutable = 'docker'
+
+    // DD-43978: second stack for the toggle-off IT run (tasks toggleOffComposeUp / toggleOffComposeDown)
+    toggleOff {
+        // absolute path: the nested config does not resolve the relative compose path like the parent
+        useComposeFiles = [project.file('docker/docker-compose.integration.yml').absolutePath]
+        environment.put('CP_CDK_INGESTION_DOCUMENT_BATCH_DISPATCH_ENABLED', 'false')
+    }
 }
+tasks.named('toggleOffComposeBuild') { dependsOn tasks.named('bootJar') }
 
 tasks.register('integration', Test) {
     description = "Runs integration tests against docker-compose stack"
@@ -354,6 +362,34 @@ tasks.register('integration', Test) {
         showStandardStreams = true
     }
 }
+// DD-43978: the main run has the batch toggle on and skips `toggle-off` tests; this run starts the stack
+// again with the toggle off and runs only those tests. It hangs off `integration` (finalizedBy), so
+// `gradle integration` runs both, and `-x integration` (as the CodeQL/DAST workflows use) skips both.
+tasks.named('integration') {
+    useJUnitPlatform { excludeTags 'toggle-off' }
+    finalizedBy tasks.named('integrationToggleOff')
+}
+tasks.register('integrationToggleOff', Test) {
+    description = "Runs the toggle-off integration tests (DD-43978 batch dispatch disabled) against docker-compose"
+    group = "Verification"
+    mustRunAfter tasks.named('integration'), tasks.named('composeDown')
+
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    useJUnitPlatform { includeTags 'toggle-off' }
+
+    dependsOn tasks.named('toggleOffComposeUp')
+    finalizedBy tasks.named('toggleOffComposeDown')
+
+    systemProperty 'app.baseUrl', 'http://localhost:8082/casedocumentknowledge-service'
+    jvmArgs = ['-Xshare:off']
+    testLogging {
+        events "passed", "skipped", "failed"
+        exceptionFormat = 'full'
+        showStandardStreams = true
+    }
+}
+tasks.named('toggleOffComposeUp') { mustRunAfter tasks.named('composeDown') }
 tasks.named('processIntegrationTestResources') {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }

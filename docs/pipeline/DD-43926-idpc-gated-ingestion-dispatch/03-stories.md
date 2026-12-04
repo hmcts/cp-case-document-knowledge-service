@@ -2,415 +2,271 @@
 
 > **Stage 3 — User Story** · Service: `cp-case-document-knowledge-service` (CDKS)
 > **Spike:** [DD-43926](https://hmcts.atlassian.net/browse/DD-43926) (investigation & recommendation).
-> **Design:** [`02-design.md`](./02-design.md) v2 (11-Nov-2026) · **ADRs:** [`../adrs/DD-43926-idpc-gated-ingestion-dispatch.md`](../adrs/DD-43926-idpc-gated-ingestion-dispatch.md)
-> **Scope:** Part 1 only (filtered batch fetch). **Part 2 (Service Bus events) is deferred** – no ticket now.
-> **Parent:** [DD-43976](https://hmcts.atlassian.net/browse/DD-43976). Sub-tickets raised: [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) (analysis), [DD-43978](https://hmcts.atlassian.net/browse/DD-43978) (batch fetch).
-> Tickets 3–6 are **not raised yet**: they will be created after the analysis ([DD-43977](https://hmcts.atlassian.net/browse/DD-43977)) concludes.
+> **Design:** [`02-design.md`](./02-design.md) v3 (03-Dec-2026; nightly only, §7 / ADR-004) · **ADRs:** [`../adrs/DD-43926-idpc-gated-ingestion-dispatch.md`](../adrs/DD-43926-idpc-gated-ingestion-dispatch.md)
+> **Scope:** Part 1 only, **nightly discovery only**. Part 2 (Service Bus events) is deferred.
+> **Parent:** [DD-43976](https://hmcts.atlassian.net/browse/DD-43976).
 
 ## Ticket map
 
-| # | Jira | Ticket | Type | Owner | Depends on | Can start |
-|---|---|---|---|---|---|---|
-| P | [DD-43976](https://hmcts.atlassian.net/browse/DD-43976) | IDPC-gated ingestion – design & implementation (Part 1) | Parent (Story/Epic) | CDKS | Spike DD-43926 | – |
-| 1 | [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) | Analysis: can Progression's `sectionId` filter be used? Plus baseline measurement | Spike / Analysis | CDKS (+ Progression) | – | **Now** |
-| 2 | [DD-43978](https://hmcts.atlassian.net/browse/DD-43978) | Batch document fetch (`FETCH_DOCUMENTS_BATCH`) – without type filter | Story | CDKS | – | **Now** |
-| 3 | not raised yet | Use Progression's type filter in the batch fetch | Story | CDKS | 1, 4 | After 1 and 4 |
-| 4 | not raised yet | Progression: type filter for batched court-document search | Story (Progression board) | Progression | 1 | After 1 (only if needed) |
-| 5 | not raised yet | Unique index on `case_documents` | Story | CDKS | – | Now (independent) |
-| 6 | not raised yet | Clean-up: remove CHECK task, CDKS type check, old toggles | Story | CDKS | 2, 3 live in production | Last |
+| Jira | What | Type | Status |
+|---|---|---|---|
+| [DD-43976](https://hmcts.atlassian.net/browse/DD-43976) | Parent – IDPC-gated ingestion (Part 1) | Parent | Raised |
+| [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) | **Progression type filter:** Progression team adds a `documentTypeId` filter in their service (delivered on branch); CHECK-task baseline | Spike / Analysis | Raised |
+| [DD-43978](https://hmcts.atlassian.net/browse/DD-43978) | **CDKS only, nightly only:** batch fetch + wait task | Story | Raised – **this delivery** |
 
-```mermaid
-flowchart LR
-  T1[1 Analysis] --> T4[4 Progression change<br/>only if needed]
-  T1 --> T3
-  T4 --> T3[3 Use type filter]
-  T2[2 Batch fetch] --> T3
-  T2 --> T6[6 Clean-up]
-  T3 --> T6
-  T5[5 Unique index]
-```
+No other tickets and **no other changes** in DD-43978: no unique index, no purge, no clean-up. The
+per-case CHECK task, `GET_CASES_FOR_HEARING`, the `ProgressionDtoMapper` IDPC type check and the
+`cdk.ingestion.document-batch-dispatch.enabled` toggle all stay, because intraday (and the nightly
+toggle-off path) still use them.
 
 ---
 
-## P — Parent: IDPC-gated ingestion – design & implementation (Part 1)
+## P — Parent: IDPC-gated ingestion (Part 1)
 
 **Jira:** [DD-43976](https://hmcts.atlassian.net/browse/DD-43976)
 
-**Title:** [CDKS] Create IDPC ingestion tasks only when an IDPC is available – batched, type-filtered fetch (Part 1)
-
-**Type:** Story (parent) / Epic · **Links:** "is implemented by" spike DD-43926
-
 **User story**
 **As** the CDKS service owner
-**I want** discovery to fetch documents for many listed cases in one Progression call, and create ingestion tasks only when a new IDPC is found
-**So that** CDKS stops creating one check task and one Progression call for every listed case, and the ingestion flow is simpler to run and support
-
-**Background**
-Today, intraday (`GET_CASES_FOR_HEARING`) and nightly (`DiscoveryService`) discovery create one
-`CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS` task per listed case. Each task calls Progression, gets every
-document type, and CDKS keeps only the IDPC. For 5,000 listed cases this is 5,000 jobs and 5,000
-calls, and many of them find nothing. Spike DD-43926 recommends a batched, type-filtered fetch
-(design §6–7, ADR-001).
-
-**Outcome**
-- One fetch job per batch of 50 cases instead of one CHECK job per case (about 50 times fewer jobs and calls).
-- Calls sent at a planned rate, with retries per batch.
-- Progression returns IDPC documents only (once the type filter is live).
-- `RETRIEVE_MATERIAL_AND_UPLOAD` created only for a new IDPC.
-
-**Sub-tickets:** 1 Analysis (DD-43977) · 2 Batch fetch (DD-43978) · 3 Use type filter · 4 Progression change (linked, Progression board) · 5 Unique index · 6 Clean-up
+**I want** nightly discovery to fetch documents for many listed cases in one Progression call, and create ingestion tasks only when a new IDPC is found
+**So that** CDKS stops creating one check task and one Progression call for every listed case
 
 **Done when**
-- Sub-tickets 1, 2, 3, 5 and 6 are done, and 4 is done or recorded as not needed.
-- Part 1 has run in production for at least one release with no missed IDPC (rollout step 1 in design §9.3).
+- DD-43977 is closed (type filter live, or recorded as not needed; baseline counts recorded).
+- DD-43978 is done and has run in production for at least one release with no missed IDPC.
 - The toggle inventory (DD-43875) and the design/ADR files reflect the final state.
 
-**Out of scope:** Part 2 (Service Bus events, `document_availability` table) – deferred.
+**Out of scope:** intraday discovery; Part 2 (Service Bus events) – deferred.
 
 ---
 
-## 1 — Analysis: can Progression's existing `sectionId` filter be used? (+ baseline)
+## DD-43977 — Progression type filter (`documentTypeId`) + baseline
 
-**Jira:** [DD-43977](https://hmcts.atlassian.net/browse/DD-43977)
+**Jira:** [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) · Tracked separately; summarised here
+only so the dependency is clear. Not part of DD-43978.
 
-**Title:** [CDKS] Analysis – Progression `sectionId` filter vs new `documentTypeId` filter for batched IDPC fetch, and CHECK-task baseline
-
-**Type:** Spike / Analysis · **Timebox:** 2–3 days · **Parent:** DD-43976
-
-**Context**
-For the batch response to contain only IDPC documents, Progression must filter by document type.
-Design v2 proposes a new optional `documentTypeId` parameter on `courtdocumentsearch`
-(`courtdocuments+json`). Progression already filters by type in SQL through `sectionId`, but only on
-the paginated media type `courtdocuments.with.pagination+json`. Before asking Progression for a change,
-confirm whether the existing filter can be used, as is or with a small change.
-
-An initial reading of Progression `main` (`f3dbf8c`, 07-Nov-2026) is in design §6.0: `with.pagination`
-filters by type and allows the system user, but appears to take one case only, return no case or
-defendant per document, return only the first material, keep PDF only, and page results (20 by
-default). These points must be confirmed.
-
-**Questions to answer**
-1. Can `with.pagination` take more than one `caseId` per call? If not, how big is the change?
-2. Does the response give CDKS everything it needs for the placeholder and the RETRIEVE job:
-   `courtDocumentId`, `documentTypeId`, **case and defendant per document**, **all materials**
-   (or at least the latest) with `id` and `uploadDateTime`, and the material name?
-3. Which material does `findFirst()` return when an IDPC has several versions? Is it always the latest?
-4. Can an IDPC be non-PDF? Would the PDF-only filter drop real IDPCs?
-5. What page size is needed to get all IDPCs for one case in one call? Is there a maximum?
-6. Are the permission checks the same as on `courtdocuments+json`, so CDKS sees exactly what it sees today?
-7. For 5,000 listed cases: how many calls, and how much Progression work, for each option?
-8. `sectionId` takes one type ID. Is that acceptable, given the design wants a generic filter?
-
-**Baseline (design §9.3, step 0)**
-Measure today's behaviour so the gain can be shown later: per day, per environment where discovery
-runs (`ste` today), count the log lines `Created CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS` and
-`Saved CaseDocument placeholder`. Counts only, no case data.
-
-**Acceptance criteria**
-
-AC1 – Each of the 8 questions is answered with Progression code references (file:line, commit SHA).
-
-AC2 – A recommendation is made for one option, with trade-offs (calls for 5,000 cases, CDKS change,
-Progression change, risks):
-- (a) use `with.pagination` + `sectionId` as is;
-- (b) a small change to `with.pagination`;
-- (c) the new `documentTypeId` parameter on `courtdocuments+json` (design §6.1–6.7).
-
-AC3 – For option (a) or (b), a synthetic request/response example shows that CDKS can build the
-placeholder and RETRIEVE job data from it.
-
-AC4 – The recommendation is agreed with the Progression team (named contact), and the owner of any
-Progression change is recorded.
-
-AC5 – The result is recorded in design §6.0 and ADR-002, and ticket 4 is written for the Progression
-board, or closed as not needed.
-
-AC6 – The baseline counts are recorded in the design (§12, baseline query).
-
-**Out of scope:** any code change in CDKS or Progression.
+- The **Progression team** adds an optional `documentTypeId` filter to the batched
+  `courtdocumentsearch` query, **in their own service and repo** (branch
+  `dev/DD-43926-courtdocumentsearch-documenttypeid-filter`).
+- CDKS's nightly batch call sends it under DD-43978 (design §6, v3.1). No separate toggle: Progression is
+  deployed first in each environment, then the batch toggle is switched on.
+- **Baseline:** per day, count the log lines `Created CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS` and
+  `Saved CaseDocument placeholder` (counts only, no case data), so the gain can be shown later.
 
 ---
 
-## 2 — Batch document fetch (`FETCH_DOCUMENTS_BATCH`) – without type filter
+## DD-43978 — Nightly batch document fetch (`FETCH_DOCUMENTS_BATCH`) + wait task
 
-**Jira:** [DD-43978](https://hmcts.atlassian.net/browse/DD-43978)
+**Jira:** [DD-43978](https://hmcts.atlassian.net/browse/DD-43978) · **Type:** Story · **Parent:** DD-43976 ·
+**Depends on:** none · **Design:** §7 (v3), ADR-004 · **CDKS only.**
 
-**Title:** [CDKS] Replace per-case IDPC check with batched document fetch (`FETCH_DOCUMENTS_BATCH`)
-
-**Type:** Story · **Parent:** DD-43976 · **Depends on:** none (can start now)
+**Title:** [CDKS] Nightly discovery: replace per-case IDPC check with batched document fetch (`FETCH_DOCUMENTS_BATCH`)
 
 **User story**
 **As** the CDKS service owner
-**I want** discovery to fetch documents for up to 50 listed cases in one Progression call, at a planned rate
-**So that** CDKS creates far fewer jobs and Progression calls, and creates RETRIEVE tasks only for a new IDPC
+**I want** nightly discovery to fetch documents for up to 50 listed cases in one Progression call, and create RETRIEVE tasks only for the cases that really have a new IDPC once all batches have finished
+**So that** CDKS creates far fewer jobs and Progression calls, while RETRIEVE keeps today's stagger and priority
 
 **Context**
-This story delivers the batching, rate control and "RETRIEVE only for a new IDPC" behaviour (design §7).
-It uses the **same** Progression query and media type CDKS uses today, with a list of case IDs. It does
-**not** send a type filter: the existing CDKS type check in `ProgressionDtoMapper` keeps only IDPC
-documents (design §7.7). The type filter is added by ticket 3.
+Uses the **same** Progression query and media type as `CheckIdpcAvailabilityAllDefendantsTask`, with a
+list of case IDs, plus `documentTypeId=<IDPC type id>` so Progression returns IDPC documents only. The
+response is read by `ProgressionBatchDtoMapper`, a copy of `ProgressionDtoMapper` without the type check;
+`ProgressionDtoMapper` itself is unchanged for intraday and "Process IDPC" (design §6, v3.1). The new logic only decides which cases have a new IDPC.
+From there, behaviour is as today.
 
 **Scope**
-- New task `FETCH_DOCUMENTS_BATCH`. Job data: `requestId`, `cppuid`, `caseIds` (≤ N), `batchNumber`,
-  `batchCount`. IDs only.
-- Discovery (intraday `GET_CASES_FOR_HEARING` and nightly `DiscoveryService`): remove duplicate case
-  IDs, order by nearest hearing date, split into batches of N, create one job per batch with start time
-  `runStart + i × S`, where `S = 60 / max-calls-per-minute`. Priority: the nearest hearing in the batch.
-- The task makes **one** `courtdocumentsearch?caseId=c1,…,cN` call on the existing APIM + Managed
-  Identity client: IDs joined with `,` and **no spaces**, **no** `defendantId` (design E1, E2).
-- The task groups results by **(caseId, defendantId)**, takes the latest material by `uploadDateTime`,
-  and applies the existing `IdpcAvailabilityService` rules unchanged (small refactor so it accepts
-  documents already fetched).
-- The task creates one `RETRIEVE_MATERIAL_AND_UPLOAD` per new IDPC through
-  `RetrieveMaterialAndUploadJobDataService`.
-- New configuration, added to the toggle inventory (DD-43875):
-  - `cdk.ingestion.document-batch-dispatch.enabled` – default **false**
-  - `cdk.ingestion.document-batch.size` – default 50
-  - `cdk.ingestion.document-batch.max-calls-per-minute`
-  - retry list `document-batch-retry` (for example 30, 60, 120, 300 s)
-- `CheckIdpcAvailabilityAllDefendantsTask` stays registered, so CHECK jobs queued before the toggle is
-  switched on still run.
+- **Only** nightly discovery (`DiscoveryService.runNightlyDiscovery`) on its
+  `cqrs.client.hearing.is-hearing-for-cases-enabled = true` path, when
+  `cdk.ingestion.document-batch-dispatch.enabled` is on.
+- **Unchanged:** intraday discovery; `GET_CASES_FOR_HEARING`; the nightly `false` path; manual
+  "Process IDPC" and manual `/ingestions/start`; `RETRIEVE_MATERIAL_AND_UPLOAD` and everything after it;
+  `NightlyEntryTaskPlanner` policy and the `scheduler.nightly-discovery.stagger.*` / `priority.*` flags;
+  multi-defendant handling (one placeholder and RETRIEVE per defendant, as today).
+- **Discovery:** after today's dedupe, split the case IDs into batches of 50 (200 → 4, 500 → 10,
+  600 → 12). In one transaction, insert one `PENDING` row per batch in `document_fetch_batch`, all with
+  the same new `run_id`, `batch_count` and `run_started_at`. Then create one `FETCH_DOCUMENTS_BATCH` job
+  per batch, **all with the same start time** (no spacing; the task manager runs them in parallel).
+  Then create one `AWAIT_DOCUMENT_FETCH_BATCHES` job with `runId`, `requestId`, `cppuid`, `batchCount`.
+- **`FETCH_DOCUMENTS_BATCH`** (built like `CheckIdpcAvailabilityAllDefendantsTask`, design §7.6):
+  - job data `requestId`, `cppuid`, `runId`, `batchNumber`, `batchCount`, `caseIds` (≤ 50). IDs only;
+  - one call through a new `ProgressionClient.getCourtDocumentsForCases(caseIds, cppuid)`: same path,
+    media type and headers as today, `caseId` comma-joined with no spaces, no `defendantId`;
+  - IDPC only (existing mapper), latest material per (caseId, defendantId), skip material already held
+    (existing rule, via a new select-only `IdpcAvailabilityService.findNewIdpcDocuments`);
+  - updates its row to `COMPLETED` with `idpc_documents` and `cases_with_idpc`, or to `FAILED` with
+    `failure_reason`. **No placeholder, no RETRIEVE.**
+- **`AWAIT_DOCUMENT_FETCH_BATCHES`** (built like `CheckAllDocumentsIngestionStatusTask`, design §7.7):
+  retries while any row of the run is `PENDING`. Then:
+  - **all rows `COMPLETED`** → hand over (design §7.8): re-check "already held", save the
+    `WAITING_FOR_UPLOAD` placeholder, set the latest-defendant flag as today, stamp start time and
+    priority with the existing `NightlyEntryTaskPlanner` over the IDPC cases only, and create RETRIEVE
+    through `RetrieveMaterialAndUploadJobDataService`;
+  - **any row `FAILED`, or retries used up with any row still `PENDING`** → the **whole run fails**:
+    no placeholder and no RETRIEVE for any case of the run; ERROR log (AC10). The next nightly run
+    fetches every case again.
+- **Table** `document_fetch_batch` (design §7.5): one Flyway migration, next free version, through
+  `migration-reviewer`. No purge in this ticket.
+- **New configuration** (toggle inventory, DD-43875):
+  - `cdk.ingestion.document-batch-dispatch.enabled` – default **false** (`CP_CDK_INGESTION_DOCUMENT_BATCH_DISPATCH_ENABLED`)
+  - `cdk.ingestion.document-batch.size` – default 50 (`CP_CDK_INGESTION_DOCUMENT_BATCH_SIZE`)
+  - `cdk.jobmanager.retry.fetch-documents-batch` – `max-attempts` 5, `delay-seconds` 60
+    (`CDK_JOBMANAGER_RETRY_FETCH_DOCUMENTS_BATCH_*`)
+  - `cdk.jobmanager.retry.fetch-batches-await` – `max-attempts` 400, `delay-seconds` 30
+    (`CDK_JOBMANAGER_RETRY_FETCH_BATCHES_AWAIT_*`), about 3 h 20 min
+  - Both retry settings are new fields in `JobManagerRetryProperties`, same pattern as `default`,
+    `verify-document-status` and `questions-retry`.
 
 **Acceptance criteria**
 
-AC1 – Batches replace per-case CHECK
-Given batch dispatch is on, and discovery lists 120 unique cases, and N = 50
-When discovery runs
-Then 3 `FETCH_DOCUMENTS_BATCH` jobs are created, with 50, 50 and 20 case IDs
+AC1 – Batches replace per-case CHECK in nightly
+Given batch dispatch is on, and nightly discovery lists 120 unique cases
+When nightly discovery runs
+Then 3 `document_fetch_batch` rows are inserted with status `PENDING`, the same `run_id` and
+`batch_count` = 3
+And 3 `FETCH_DOCUMENTS_BATCH` jobs are created, with 50, 50 and 20 case IDs, all with the same start time
+And then one `AWAIT_DOCUMENT_FETCH_BATCHES` job with `batchCount` = 3
 And no `CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS` job is created.
 
-AC2 – Duplicates and order
-Given the same case is listed in two rooms or hearings
-When discovery builds the batches
-Then the case appears in exactly one batch
-And cases are ordered by nearest hearing date.
+AC2 – Duplicates
+Given the same case is listed in two rooms or on two hearing dates
+When nightly discovery builds the batches
+Then the case appears in exactly one batch.
 
-AC3 – Spaced start times
-Given `max-calls-per-minute` = 10
-When discovery creates the batch jobs
-Then batch *i* has start time `runStart + i × 6 s`.
-
-AC4 – One call per batch, correct parameters
+AC3 – One call per batch, correct parameters
 Given a batch job runs
-Then exactly one `courtdocumentsearch` call is made
+Then exactly one `courtdocumentsearch` call is made, with the same path, media type and headers as the
+CHECK task
 And `caseId` is comma-joined with no spaces
 And `defendantId` is not sent.
 
-AC5 – RETRIEVE only for a new IDPC
+AC4 – Batch saves a summary only
 Given the response has a new IDPC for case A, only non-IDPC documents for case B, and nothing for case C
 When the batch job completes
-Then a `WAITING_FOR_UPLOAD` placeholder and one RETRIEVE job are created for case A
-And nothing is created or saved for cases B and C.
+Then its row is `COMPLETED`, `cases_with_idpc` = 1, and `idpc_documents` lists case A only
+And no placeholder and no RETRIEVE job exist yet.
 
-AC6 – Material already held is skipped
+AC5 – Material already held is skipped
 Given the latest IDPC material for a case and defendant is already in `case_documents`
-When a later batch returns it again
-Then no placeholder and no RETRIEVE job are created.
+When a batch returns it again
+Then it is not in `idpc_documents`, and no placeholder and no RETRIEVE job are created.
 
-AC7 – Grouping by case and defendant
-Given a batch response has IDPCs for several cases and defendants
-Then the latest material is chosen per (caseId, defendantId)
-And the latest-defendant flag is set exactly as `IdpcAvailabilityService` sets it today.
+AC6 – Grouping by case and defendant (same as today)
+Given a batch response has IDPCs for several cases, and several defendants per case
+Then `idpc_documents` holds the latest material per (caseId, defendantId)
+And at hand-over one placeholder and one RETRIEVE job are created per defendant, with the
+latest-defendant flag set exactly as `IdpcAvailabilityService` sets it today.
 
-AC8 – Retry on 5xx or timeout
-Given Progression returns 5xx or times out
-Then the job is retried using `document-batch-retry`
-(the task overrides `getRetryDurationsInSecs()` – without it the task manager does not retry).
+AC7 – Batch retry on 5xx, timeout or 429
+Given Progression/APIM returns 5xx, times out, or returns 429
+Then the job is retried using `fetch-documents-batch` (5 × 60 s by default) and the row stays `PENDING`
+And a 429 is logged as throttled.
 Given the retries are used up
-Then the case IDs are logged at ERROR (IDs only), the batch is split into two jobs of half the size
-(design §7.5), and a batch of one case completes without splitting.
+Then the case IDs are logged at ERROR (IDs only) and the row becomes `FAILED` (`RETRIES_EXHAUSTED`).
 
-AC9 – 429 Too Many Requests
-Given Progression/APIM returns 429
-Then the job is moved to now + `Retry-After`, or the next retry step if the header is missing
-And the number of throttle reschedules is capped through job data.
-
-AC10 – Other 4xx
+AC8 – Other 4xx
 Given a 4xx other than 429
-Then the job is not retried, and an ERROR is logged with the batch size and case IDs.
+Then the job is not retried, an ERROR is logged with the batch size and case IDs, and the row becomes
+`FAILED` (`CLIENT_ERROR_4XX`).
 
-AC11 – Toggle off keeps today's behaviour
-Given batch dispatch is off
-Then discovery creates per-case CHECK tasks exactly as today, and existing tests pass unchanged.
+AC9 – Wait task waits for every batch, then hands over
+Given a run with `batchCount` = 4
+When the wait task runs and any row is `PENDING`
+Then it creates nothing and is retried using `fetch-batches-await` (400 × 30 s by default)
+When all 4 rows are `COMPLETED`
+Then it hands over once: placeholders and RETRIEVE jobs for the cases in `idpc_documents` only.
 
-AC12 – CHECK jobs already queued still complete
+AC10 – Whole run fails on any failed batch or timeout
+Given any row of the run is `FAILED`, or the wait task's retries are used up while any row is `PENDING`
+Then no placeholder and no RETRIEVE job are created for **any** case of the run
+And one ERROR line is logged with `runId`, `batchCount`, the failed and pending batch numbers, each
+failed batch's `failure_reason`, and the text "no retrieval tasks created" (no case data)
+And the next nightly run fetches all the cases again.
+
+AC11 – Existing stagger and priority unchanged
+Given 200 listed cases, of which 100 have a new IDPC, and the nightly stagger and priority flags on
+When the wait task hands over
+Then RETRIEVE jobs are created for those 100 cases only, with start times and priorities from
+`NightlyEntryTaskPlanner` (nearest hearing first), and all RETRIEVE jobs of one case share them
+And with both flags off, every RETRIEVE starts now with the default priority, as today.
+
+AC12 – No duplicates on retry
+Given a batch job is retried after its row became final, then the row is not changed.
+Given the wait task is retried after a partial hand-over (for example a pod restart), then no material
+gets a second placeholder or RETRIEVE job.
+
+AC13 – Toggle off, and other flows, keep today's behaviour
+Given batch dispatch is off, then nightly discovery creates per-case CHECK tasks exactly as today.
+Given batch dispatch is on, then intraday discovery, the nightly `is-hearing-for-cases-enabled = false`
+path, manual "Process IDPC" and manual `/ingestions/start` behave exactly as today.
+Existing tests pass unchanged, and `NightlyDiscoverySchedulerLiveTest` gets a toggle-on variant.
+
+AC14 – CHECK jobs already queued still complete
 Given CHECK jobs were queued before the toggle was switched on
 When they run
 Then they complete as they do today.
 
-AC13 – Logging
-Each batch logs one JSON line with `requestId`, `batchNumber`, `batchCount`, `casesInBatch`,
-`casesWithIdpc`, `retrievalTasksCreated`.
-Each discovery run logs one line with `casesListed`, `casesAfterDedup`, `batchesCreated`, and a WARN
-when `batchCount × S` is longer than the intraday interval.
+AC15 – Run visible per nightly run
+Given a nightly run has finished
+Then one query on `document_fetch_batch` grouped by `run_id` shows batches triggered, completed, failed
+and pending, cases listed, and cases with an IDPC (design §7.5).
+
+AC16 – Logging
+Each batch logs one JSON line with `requestId`, `runId`, `batchNumber`, `batchCount`, `casesInBatch`,
+`casesWithIdpc`, `status` (and `failureReason` when `FAILED`).
+Nightly discovery logs one line with `runId`, `casesListed`, `casesAfterDedup`, `batchesCreated`.
+The wait task logs one line at the end with `runId`, `batchCount`, `batchesCompleted`, `batchesFailed`,
+`batchesPending`, `casesWithIdpc`, `retrievalTasksCreated`, `outcome` (`HANDED_OVER` / `RUN_FAILED`).
 No names, URNs or document content are logged.
 
-AC14 – Quality gates
-PMD and JaCoCo pass without lowering thresholds, and `gradle integration` is green.
+AC17 – Quality gates
+PMD and JaCoCo pass without lowering thresholds; the migration is approved through `migration-reviewer`;
+`gradle integration` is green.
 
 **Tests**
-- Unit: batching, removing duplicates, ordering, start times; URL building (no spaces, no
-  `defendantId`); grouping by case and defendant; retry, split, 429 and 4xx paths.
-- Integration (`src/integrationTest`, WireMock Progression stub, synthetic IDs only): a batch with
-  cases with a new IDPC, non-IDPC only and no documents; 500 then 200 is retried; 429 with
-  `Retry-After`; toggle off gives today's CHECK behaviour.
+- Unit: batching (120 → 50/50/20, 500 → 10), removing duplicates, same start time for all batches; URL
+  building (no spaces, no `defendantId`); grouping by (case, defendant); row update `COMPLETED` /
+  `FAILED` and no overwrite on retry; 5xx, timeout, 429 and 4xx paths; wait task: pending → retry, all
+  completed → hand-over, any failed → run failed, retries used up → run failed, retried after partial
+  hand-over; hand-over with stagger and priority flags on and off; retry settings bound from config.
+- Integration (`src/integrationTest`, WireMock Progression stub, synthetic IDs only): nightly run with two
+  batches, cases with a new IDPC, non-IDPC only and no documents, RETRIEVE created only after both rows
+  are `COMPLETED`; 500 then 200 is retried and the wait task waits for it; one batch with a 4xx → no
+  RETRIEVE for the whole run and the ERROR line; toggle off gives today's CHECK behaviour; intraday
+  unchanged with the toggle on.
 
-**Out of scope:** Progression type filter (ticket 3); removing the CHECK task or the CDKS type check
-(ticket 6); unique index (ticket 5); Part 2.
+**Out of scope:** intraday discovery; the nightly `is-hearing-for-cases-enabled = false` path; manual
+flows; any change to the stagger/priority policy or flags; Progression type filter (DD-43977); unique
+index on `case_documents`; purge of `document_fetch_batch`; clean-up of the CHECK task; Part 2.
 
----
-
-## 3 — Use Progression's type filter in the batch fetch
-
-**Jira:** not raised yet – to be created after DD-43977 concludes.
-
-**Title:** [CDKS] Request IDPC-only documents from Progression in the batch fetch
-
-**Type:** Story · **Parent:** P · **Depends on:** 1 (route chosen), 4 (Progression change deployed, if needed), 2
-
-**User story**
-**As** the CDKS service owner
-**I want** the batch fetch to ask Progression for IDPC documents only
-**So that** Progression no longer reads, transforms and returns every document type, and CDKS no longer has to drop them
-
-**Scope**
-- Add the type filter to the batch call, using the route chosen in ticket 1 (option a, b or c). The
-  type ID comes from configuration (`41be14e8-9df5-4b08-80b0-1e670bc80a5b` today).
-- New toggle `cdk.ingestion.progression.document-type-filter.enabled` – default **false** – switched
-  on per environment only once Progression supports the filter there. Added to the toggle inventory.
-- Manual "Process IDPC" (`/ingestions/start-by-case`) uses the same filter when the toggle is on.
-- The existing CDKS type check stays in place until ticket 6 (it is harmless when the response holds
-  IDPC only).
-
-**Acceptance criteria**
-
-AC1 – Given the filter toggle is on, when a batch job runs, then the Progression call includes the type
-filter for the configured IDPC type ID.
-
-AC2 – Given the filter toggle is off, then the call is exactly as in ticket 2 (no filter).
-
-AC3 – Given the filter toggle is on, and the response holds only IDPC documents, then placeholders and
-RETRIEVE jobs are the same as with the toggle off for the same data.
-
-AC4 – Given the filter toggle is on, when manual "Process IDPC" runs, then its Progression call
-includes the filter, and its response to the caller is unchanged.
-
-AC5 – Given Progression returns 400 (for example, a bad type ID in configuration), then the job is not
-retried and an ERROR is logged and alerted.
-
-AC6 – PMD, JaCoCo and `gradle integration` pass.
-
-**Tests:** WireMock stub matches on the filter parameter; toggle on and off; 400 path.
-
-**Note:** if ticket 1 chooses option (a) or (b), the call may use a different media type and response
-mapping. Update this ticket's scope and ACs when ticket 1 closes.
+> **Jira sync needed:** the DD-43978 description in Jira still has the v2 scope and ACs. Copy this
+> section into Jira once it is approved.
 
 ---
 
-## 4 — Progression: type filter for batched court-document search (Progression board)
+## Decisions (refinement, 03-Dec-2026)
 
-**Jira:** not raised yet – to be created after DD-43977 concludes.
+| # | Topic | Decision |
+|---|---|---|
+| 1 | A batch fails, or the wait times out | Whole run fails: no RETRIEVE for any case of the run; ERROR log with run, batches, reasons and "no retrieval tasks created"; the next nightly run retries all cases |
+| 2 | How long the wait task waits | New `cdk.jobmanager.retry.fetch-batches-await`, 400 × 30 s, same style as existing retry settings |
+| 3 | Batch task retry | New `cdk.jobmanager.retry.fetch-documents-batch`, 5 × 60 s |
+| 4 | 429 Too Many Requests | Retried like a 5xx; no `Retry-After` handling |
+| 5 | Batch size and spacing | 50 per batch; no spacing – all batches start together |
+| 6 | Unique index on `case_documents` | Not in this ticket (the risk exists today) |
+| 7 | Purge of `document_fetch_batch` | Not in this ticket |
+| 8 | Multi-defendant cases | Same as today: one placeholder and RETRIEVE per defendant |
+| 9 | Order of cases into batches | Same order as `NightlyEntryTaskPlanner` today |
+| 10 | Document for a case not in the batch | Dropped; count in the batch log line |
+| 11 | Zero cases after dedupe | Nothing created; log `batchesCreated=0` |
+| 12 | Non-HTTP errors (bad response, DB error, hand-over exception) | Retried like a 5xx |
+| 13 | Rows still `PENDING` when the wait task gives up | Left as they are; the ERROR line is the outcome |
+| 14 | Log format | `key=value` in the message; 429 at WARN |
+| 15 | Env-var names | `CP_CDK_INGESTION_DOCUMENT_BATCH_DISPATCH_ENABLED`, `CP_CDK_INGESTION_DOCUMENT_BATCH_SIZE` |
+| 16 | Integration tests | Run the IT suite twice: toggle on (main) and toggle off (tagged group) |
 
-**Raise only if ticket 1 recommends option (b) or (c).** Write the final text from ticket 1's result.
-Draft for option (c), the current proposal (design §6.1–6.7):
-
-**Title:** [Progression] Add optional, generic `documentTypeId` filter to `courtdocumentsearch` (`courtdocuments+json`)
-
-**Type:** Story · **Team:** Progression · **Linked to:** CDKS parent P, ticket 1
-
-**Context**
-CDKS (case-document-knowledge-service) checks for new IDPCs across hearing lists. It calls
-`courtdocumentsearch` with a comma-separated list of `caseId` values, and today receives every document
-type, then keeps only IDPC. A type filter lets Progression read, transform and return only the
-requested types.
-
-**Change**
-- New optional query parameter `documentTypeId`: one or more reference-data document type IDs, comma
-  separated, values trimmed and validated as UUIDs (400 on a bad value).
-- Applies to media type `application/vnd.progression.query.courtdocuments+json`.
-- When absent: behaviour exactly as today.
-- When present: in the case-ID branch, a new repository method filters in SQL using the existing
-  `jsonb_extract_path_text(payload, 'documentTypeId')` expression (as in
-  `CourtDocumentIndexCriteriaRepository`). Other branches apply the same list in memory.
-- No change to access control, permission filtering or the response schema.
-- In the same change: fix the response schema `required: ["documents"]` → `documentIndices` (design E7).
-
-**Acceptance criteria**
-AC1 – Without `documentTypeId`, responses are unchanged for every existing caller.
-AC2 – With one type ID, only documents of that type are returned, for every case in the list.
-AC3 – With several type IDs, documents of any of those types are returned.
-AC4 – A bad type ID returns 400.
-AC5 – Permission filtering still applies to every returned document.
-AC6 – Unit tests in `CourtDocumentQueryViewTest` and one integration test (a case with an IDPC and another document type returns only the IDPC).
-AC7 – Progression confirms the maximum supported number of `caseId` values for the system user.
-
----
-
-## 5 — Unique index on `case_documents`
-
-**Jira:** not raised yet – to be created after DD-43977 concludes.
-
-**Title:** [CDKS] Prevent duplicate document placeholders – unique index on `case_documents (case_id, defendant_id, material_id)`
-
-**Type:** Story · **Parent:** P · **Depends on:** none
-
-**Context**
-Two fetches of the same case at the same time (for example, overlapping intraday runs, or a batch
-running while manual "Process IDPC" runs) can both save a placeholder for the same material. This risk
-exists today (brief F8) and remains with batching (design §7.5).
-
-**Scope**
-- A new Flyway migration (next version number) adds a unique index on
-  `case_documents (case_id, defendant_id, material_id)`. Reviewed through `migration-reviewer`.
-- Before the migration, check each environment for existing duplicates (counts only) and agree how to
-  resolve them.
-- The placeholder save treats a unique-key conflict as "already held" and creates no RETRIEVE job.
-
-**Acceptance criteria**
-AC1 – The duplicate check is run in every environment and the counts are recorded; any duplicates are
-resolved before the migration is deployed there.
-AC2 – Given two saves for the same (case, defendant, material) at the same time, then exactly one row
-and one RETRIEVE job result, and no error reaches the task.
-AC3 – The migration is append-only (no shipped `V*.sql` edited) and approved through `migration-reviewer`.
-AC4 – `gradle integration` passes.
-
----
-
-## 6 — Clean-up: remove the CHECK task, the CDKS type check and old toggles
-
-**Jira:** not raised yet – to be created after DD-43977 concludes.
-
-**Title:** [CDKS] Remove `CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS`, the CDKS IDPC type check and the Part 1 rollout toggles
-
-**Type:** Story · **Parent:** P
-**Depends on:** ticket 2 on in production for at least one release with no rollback; ticket 3 on in every environment
-
-**Acceptance criteria**
-AC1 – Given no CHECK jobs are queued or in progress in production (confirmed by a count on the job
-table), when this change is deployed, then `CheckIdpcAvailabilityAllDefendantsTask`,
-`TaskNames.CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS` and
-`JobManagerService.dispatchCaseDocumentIngestionTasksCheckIdpcAvailability` are removed.
-
-AC2 – The IDPC type check in `ProgressionDtoMapper.mapToLatestMaterialInfo` is removed (Progression now
-returns IDPC only).
-
-AC3 – `cdk.ingestion.document-batch-dispatch.enabled` and
-`cdk.ingestion.progression.document-type-filter.enabled` are removed; the batch, filtered path is the
-only path. The toggle inventory (DD-43875) is updated.
-
-AC4 – References to the CHECK task in `.claude/context/cdks-context.md` and the DD-43182 retry table
-are updated. `NightlyDiscoverySchedulerLiveTest` asserts the batch path. Historical pipeline docs are
-left as they are.
-
-AC5 – PMD, JaCoCo and `gradle integration` pass without lowering thresholds.
-
----
-
-## Open questions (settle before Stage 4)
+## Open questions
 
 | ID | Question | Proposed answer | Who |
 |---|---|---|---|
-| OQ-1 | **Start time and priority of RETRIEVE tasks.** Batch jobs are spaced for Progression/APIM. Each batch can create up to 50 RETRIEVE tasks at once, which then reach RAG together. Today the nightly per-case stagger (DD-43823 A1) paces RAG load. The SIT RAG 500s on 11-Nov-2026 show RAG struggles with bursts. Design §7.3 does not say how RETRIEVE tasks are timed. | Each RETRIEVE task keeps its case's planned stagger start time and priority (as in the earlier draft's AC-5), so RAG pacing is unchanged. Decide in ticket 2 refinement. | CDKS team, service owner |
-| OQ-2 | Values for batch size N and `max-calls-per-minute` | From the APIM asks (design §10: URL length, rate limit, `Retry-After`); confirm in NFT | APIM, CDKS |
-| OQ-3 | One IDPC document for several defendants: today's mapper takes only the first defendant | Keep today's behaviour in ticket 2; raise a separate story if the service owner wants all defendants | Service owner |
-| OQ-4 | Do dashboards or alerts key on the CHECK task name? | Checked 30-Oct-2026: `support/dashboard-kql/*.kql` does not; only `NightlyDiscoverySchedulerLiveTest` does (ticket 6) | – |
+| OQ-1 | Retention of `document_fetch_batch` rows (IDs plus the material file label) | Agree a period; add a purge in a later ticket if needed | Information assurance |
+| OQ-2 | Can Progression/APIM take all nightly batches at once (no spacing)? Maximum `caseId` count and URL length | Batch size 50; watch 429s in NFT and production | Progression, APIM |
+| OQ-3 | Should intraday adopt batching later? | Out of scope for DD-43978; separate ticket if wanted | Service owner |
