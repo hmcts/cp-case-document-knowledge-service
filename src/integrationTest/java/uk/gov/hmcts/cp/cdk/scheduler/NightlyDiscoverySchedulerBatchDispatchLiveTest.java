@@ -169,6 +169,28 @@ class NightlyDiscoverySchedulerBatchDispatchLiveTest extends AbstractHttpLiveTes
                 .until(() -> materialRequests(materialA) > 0 && materialRequests(materialD) > 0);
     }
 
+    @Test
+    @DisplayName("IT-04: a batch always gets a 500 → after max-attempts (2 in compose) FAILED RETRIES_EXHAUSTED; nothing created for the whole run")
+    void serverErrorEveryAttempt_retriesExhausted_noRetrievalForWholeRun() throws SQLException {
+        stubs.add(stubCourtDocumentsForBatch(batchOf(caseA, caseB), 0,
+                idpcIndex(caseA, randomUUID().toString(), randomUUID().toString(), materialA, UPLOADED)));
+        stubs.add(stubCourtDocumentsForBatchReturnsStatus(batchOf(caseC, caseD), 500));
+
+        final UUID runId = awaitRun();
+        stopFurtherRuns();
+
+        Awaitility.await().atMost(RUN_TIMEOUT).pollInterval(POLL)
+                .until(() -> !batchStatuses(runId).contains(PENDING));
+        final int failedBatch = batchNumberOf(runId, caseC);
+        assertThat(batchStatus(runId, failedBatch)).isEqualTo("FAILED");
+        assertThat(failureReason(runId, failedBatch)).isEqualTo("RETRIES_EXHAUSTED");
+        assertThat(batchSearchRequests(caseC, caseD)).as("max-attempts=2: two calls, the second is the last").isEqualTo(2);
+
+        Awaitility.await().pollDelay(Duration.ofSeconds(15)).atMost(Duration.ofSeconds(20)).until(() -> true);
+        assertThat(caseDocumentCount(caseA)).as("whole run fails: no placeholder for A").isZero();
+        assertThat(materialRequests(materialA)).as("whole run fails: no RETRIEVE for A").isZero();
+    }
+
     // ----- helpers -----
 
     /** The first run whose batches hold case A (the cron fires every 30 s). */

@@ -70,10 +70,7 @@ public class AwaitDocumentFetchBatchesTask implements ExecutableTask {
             }
             log.debug("{} waiting. runId={} batchCount={} batchesPending={}", AWAIT_DOCUMENT_FETCH_BATCHES, runId,
                     batchCount, run.pendingBatches().size());
-            return executionInfo().from(executionInfo)
-                    .withExecutionStatus(ExecutionStatus.INPROGRESS)
-                    .withShouldRetry(true)
-                    .build();
+            return retry(executionInfo);
         }
 
         final List<IdpcDocumentSummary> documents = run.rows().values().stream()
@@ -81,12 +78,33 @@ public class AwaitDocumentFetchBatchesTask implements ExecutableTask {
                 .filter(Objects::nonNull)
                 .flatMap(List::stream)
                 .toList();
-        final int created = idpcHandOverService.handOver(requestId, cppuid, documents);
+        final int created;
+        try {
+            // own transaction: a failure rolls back every placeholder and RETRIEVE job of this hand-over
+            created = idpcHandOverService.handOver(requestId, cppuid, documents);
+        } catch (RuntimeException handOverError) {
+            return handOverFailed(executionInfo, requestId, runId, run, handOverError);
+        }
         log.info("{} finished. requestId={} runId={} batchCount={} batchesCompleted={} batchesFailed=0 "
                         + "batchesPending=0 casesWithIdpc={} retrievalTasksCreated={} outcome=HANDED_OVER",
                 AWAIT_DOCUMENT_FETCH_BATCHES, requestId, runId, batchCount, run.rows().size(), run.casesWithIdpc(),
                 created);
         return completed(executionInfo);
+    }
+
+    /** Hand-over rolled back: retry it (rows are all COMPLETED, nothing is held yet); on the last attempt fail the run. */
+    private static ExecutionInfo handOverFailed(final ExecutionInfo executionInfo, final String requestId,
+                                                final UUID runId, final RunState run, final RuntimeException error) {
+        if (isLastAttempt(executionInfo)) {
+            log.error("{} {} requestId={} runId={} batchCount={} batchesCompleted={} handOverError={} "
+                            + "outcome=RUN_FAILED", AWAIT_DOCUMENT_FETCH_BATCHES, RUN_FAILED, requestId, runId,
+                    run.batchCount(), run.completedCount(), error.getClass().getSimpleName());
+            return completed(executionInfo);
+        }
+        log.warn("{} hand-over failed and was rolled back, will retry. requestId={} runId={} handOverError={} "
+                        + "retryAttemptsRemaining={}", AWAIT_DOCUMENT_FETCH_BATCHES, requestId, runId,
+                error.getClass().getSimpleName(), executionInfo.getRetryAttemptsRemaining());
+        return retry(executionInfo);
     }
 
     /** One ERROR line per failed run: IDs, batch numbers and reasons only. */
@@ -97,10 +115,16 @@ public class AwaitDocumentFetchBatchesTask implements ExecutableTask {
                 run.pendingBatches().size(), run.failedBatches(), run.pendingBatches());
     }
 
-    /** See {@code FetchDocumentsBatchTask}: 0 remaining is the last attempt; null counts as retries left. */
+    /** Same rule as {@link FetchDocumentsBatchTask#isLastAttempt}: 1 remaining is the last attempt. */
     private static boolean isLastAttempt(final ExecutionInfo executionInfo) {
-        final Integer remaining = executionInfo.getRetryAttemptsRemaining();
-        return remaining != null && remaining <= 0;
+        return FetchDocumentsBatchTask.isLastAttempt(executionInfo);
+    }
+
+    private static ExecutionInfo retry(final ExecutionInfo executionInfo) {
+        return executionInfo().from(executionInfo)
+                .withExecutionStatus(ExecutionStatus.INPROGRESS)
+                .withShouldRetry(true)
+                .build();
     }
 
     private static ExecutionInfo completed(final ExecutionInfo executionInfo) {

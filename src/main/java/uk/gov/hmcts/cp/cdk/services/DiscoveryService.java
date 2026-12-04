@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.cdk.services;
 
+import static uk.gov.hmcts.cp.cdk.jobmanager.TaskNames.AWAIT_DOCUMENT_FETCH_BATCHES;
 import static uk.gov.hmcts.cp.cdk.jobmanager.support.JobManagerKeys.CTX_BATCH_COUNT;
 import static uk.gov.hmcts.cp.cdk.jobmanager.support.JobManagerKeys.CTX_BATCH_NUMBER;
 import static uk.gov.hmcts.cp.cdk.jobmanager.support.JobManagerKeys.CTX_CASE_IDS_ARRAY;
@@ -132,7 +133,7 @@ public class DiscoveryService {
 
             if (ingestionProperties.getDocumentBatchDispatch().isEnabled()) {
                 dispatchDocumentFetchBatches(plan, NightlyEntryTaskPlanner.nearestHearingByCase(matchedHearingCases),
-                        cpSystemUserId);
+                        listedCaseCount(matchedHearingCases), cpSystemUserId);
                 return;
             }
 
@@ -162,13 +163,13 @@ public class DiscoveryService {
      * {@code PENDING} row per batch (same run), all batch jobs at one start time, then one wait job.
      */
     private void dispatchDocumentFetchBatches(final List<CaseDispatch> plan, final Map<UUID, LocalDate> hearingByCase,
-                                              final UUID cpSystemUserId) {
+                                              final int casesListed, final UUID cpSystemUserId) {
         final int size = ingestionProperties.getDocumentBatch().getSize();
         final int batchCount = (plan.size() + size - 1) / size;
         final UUID runId = UUID.randomUUID();
         final String requestId = CorrelationIds.currentOrGenerate();
-        log.info("Nightly discovery batch dispatch requestId={} runId={} casesListed={} batchSize={} batchesCreated={}",
-                requestId, runId, plan.size(), size, batchCount);
+        log.info("Nightly discovery batch dispatch requestId={} runId={} casesListed={} casesAfterDedup={} batchSize={} "
+                + "batchesCreated={}", requestId, runId, casesListed, plan.size(), size, batchCount);
         if (batchCount == 0) {
             return;
         }
@@ -198,8 +199,22 @@ public class DiscoveryService {
                         runId, batch.batchNumber(), batchCount, e);
             }
         }
-        jobManagerService.dispatchAwaitDocumentFetchBatches(
-                runJobData(requestId, cpSystemUserId, runId, batchCount).build(), startTime, JobPriority.DEFAULT);
+        try {
+            jobManagerService.dispatchAwaitDocumentFetchBatches(
+                    runJobData(requestId, cpSystemUserId, runId, batchCount).build(), startTime, JobPriority.DEFAULT);
+        } catch (Exception e) {
+            // no wait task means no hand-over: close the run off with the standard run-failed line
+            log.error("{} Nightly document fetch run failed, no retrieval tasks created. requestId={} runId={} "
+                            + "batchCount={} reason=AWAIT_DISPATCH_FAILED outcome=RUN_FAILED",
+                    AWAIT_DOCUMENT_FETCH_BATCHES, requestId, runId, batchCount, e);
+        }
+    }
+
+    /** Case references across the matched hearings, before duplicates are removed (AC16 {@code casesListed}). */
+    private static int listedCaseCount(final List<HearingCaseForDay> matchedHearingCases) {
+        return matchedHearingCases.stream()
+                .mapToInt(hearing -> hearing.prosecutionCases() == null ? 0 : hearing.prosecutionCases().size())
+                .sum();
     }
 
     private static List<DocumentFetchBatchCase> batchCases(final List<CaseDispatch> dispatches,

@@ -502,8 +502,11 @@ client, `CJSCPPUID` header), with up to 50 case IDs instead of one.
 | Retry | `cdk.jobmanager.retry.default` (3 × 20 s) | New `cdk.jobmanager.retry.fetch-documents-batch` (5 × 60 s), same `RetryConfig` pattern |
 
 The row update is `... WHERE run_id = ? AND batch_number = ? AND status = 'PENDING'`, so a retried batch
-cannot overwrite a finished row. On the last attempt (`executionInfo.getRetryAttemptsRemaining()`), a
-failure sets the row to `FAILED` instead of asking for another retry.
+cannot overwrite a finished row. On the last attempt, a failure sets the row to `FAILED` instead of
+asking for another retry. **Last attempt = `getRetryAttemptsRemaining() == 1`** (code review B1): task-manager
+1.0.11 starts a job at `max-attempts`, decrements on each retry and never picks up a job at 0, so
+`max-attempts` is the **total number of attempts** (5 × 60 s = 5 calls, 4 waits). Both new retry settings
+must be at least 2; the service refuses to start otherwise (N3).
 
 ### 7.7 `AWAIT_DOCUMENT_FETCH_BATCHES` – the wait task
 
@@ -555,6 +558,8 @@ Only when **every** row of the run is `COMPLETED`.
 | Other 4xx | No retry; `FAILED` (`CLIENT_ERROR_4XX`); ERROR with batch size and case IDs | Run fails, no RETRIEVE |
 | A row never leaves `PENDING` | – | Wait task's retries used up → run fails, no RETRIEVE |
 | Wait task itself fails | – | Nothing was saved, so the next nightly run finds the IDPCs again |
+| Hand-over fails part-way | – | The hand-over runs in its own transaction (`REQUIRES_NEW`), so every placeholder and RETRIEVE job of the run is rolled back; the wait task retries it, and on its last attempt logs the run-failed ERROR (M1) |
+| The wait job cannot be dispatched | Rows stay `PENDING` | Discovery logs the run-failed ERROR (`reason=AWAIT_DISPATCH_FAILED`) with the `runId` (M3) |
 | Pod restart | Nothing special: jobs and rows are in the database | – |
 | Two placeholder saves for the same material (hand-over and a manual "Process IDPC" or intraday CHECK at the same moment) | Re-check at hand-over. The remaining race exists today and is not changed by this ticket. | – |
 

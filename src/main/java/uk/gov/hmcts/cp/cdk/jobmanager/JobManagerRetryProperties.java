@@ -1,17 +1,34 @@
 package uk.gov.hmcts.cp.cdk.jobmanager;
 
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 @Component
 @ConfigurationProperties(prefix = "cdk.jobmanager.retry")
-public class JobManagerRetryProperties {
+public class JobManagerRetryProperties implements InitializingBean {
+
+    /** DD-43978: the batch and wait tasks need at least one retry; a job at 0 remaining is never picked up. */
+    private static final int MIN_BATCH_MAX_ATTEMPTS = 2;
 
     private RetryConfig defaultRetry = new RetryConfig();
     private RetryConfig verifyDocumentStatus = new RetryConfig();
     private RetryConfig questionsRetry = new RetryConfig();
     private RetryConfig fetchDocumentsBatch = new RetryConfig();
     private RetryConfig fetchBatchesAwait = new RetryConfig();
+
+    @Override
+    public void afterPropertiesSet() {
+        requireMinAttempts("cdk.jobmanager.retry.fetch-documents-batch", fetchDocumentsBatch);
+        requireMinAttempts("cdk.jobmanager.retry.fetch-batches-await", fetchBatchesAwait);
+    }
+
+    private static void requireMinAttempts(final String key, final RetryConfig config) {
+        if (config.getMaxAttempts() < MIN_BATCH_MAX_ATTEMPTS) {
+            throw new IllegalStateException(key + ".max-attempts must be at least " + MIN_BATCH_MAX_ATTEMPTS
+                    + " but was " + config.getMaxAttempts());
+        }
+    }
 
     public RetryConfig getDefaultRetry() {
         return defaultRetry;

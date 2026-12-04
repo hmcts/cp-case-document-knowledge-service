@@ -130,6 +130,28 @@ class DiscoveryServiceBatchDispatchTest {
         order.verify(jobManagerService).dispatchAwaitDocumentFetchBatches(any(), any(), anyInt());
         verify(jobManagerService, never())
                 .dispatchCaseDocumentIngestionTasksCheckIdpcAvailability(any(), any(ZonedDateTime.class), anyInt());
+        final List<String> lines = logs.events().stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.contains("batchesCreated=")).toList();
+        assertThat(lines).singleElement().asString()
+                .contains("casesListed=121", "casesAfterDedup=120", "batchSize=50", "batchesCreated=3");
+    }
+
+    @Test
+    @DisplayName("M3: wait job dispatch fails → one ERROR 'run failed, no retrieval tasks created' with runId; discovery does not throw")
+    void awaitDispatchFailureLogsRunFailed() {
+        stubNightly(List.of(hearingCaseOn(today, syntheticCaseIds(3))));
+        org.mockito.Mockito.doThrow(new IllegalStateException("synthetic")).when(jobManagerService)
+                .dispatchAwaitDocumentFetchBatches(any(), any(), anyInt());
+
+        service(true, 50, true).runNightlyDiscovery();
+
+        final ArgumentCaptor<List<DocumentFetchBatch>> rowsCaptor = listCaptor();
+        verify(documentFetchBatchRepository).insertPendingBatches(rowsCaptor.capture());
+        assertThat(logs.events().stream().filter(e -> e.getLevel() == ch.qos.logback.classic.Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage).toList())
+                .singleElement().asString()
+                .contains("no retrieval tasks created", "runId=" + rowsCaptor.getValue().get(0).runId(),
+                        "reason=AWAIT_DISPATCH_FAILED", "outcome=RUN_FAILED");
     }
 
     @Test

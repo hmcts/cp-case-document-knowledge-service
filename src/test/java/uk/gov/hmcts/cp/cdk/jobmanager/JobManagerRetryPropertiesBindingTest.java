@@ -34,6 +34,16 @@ class JobManagerRetryPropertiesBindingTest {
         });
     }
 
+    @Test
+    @DisplayName("N3: max-attempts below 2 for the batch or wait task → startup fails (a job at 0 remaining is never picked up)")
+    void rejectsMaxAttemptsBelowTwo() {
+        contextRunner.withPropertyValues("cdk.jobmanager.retry.fetch-documents-batch.max-attempts=1")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasRootCauseMessage("cdk.jobmanager.retry.fetch-documents-batch.max-attempts must be at least 2 but was 1"));
+        contextRunner.withPropertyValues("cdk.jobmanager.retry.fetch-batches-await.max-attempts=0")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
     private static void assertRetry(final JobManagerRetryProperties.RetryConfig config, final int maxAttempts,
                                     final long delaySeconds) {
         assertThat(config.getMaxAttempts()).isEqualTo(maxAttempts);

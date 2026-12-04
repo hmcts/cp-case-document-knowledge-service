@@ -48,14 +48,18 @@ import org.springframework.web.client.RestClientResponseException;
  *
  * <p>Errors: a 4xx other than 429 fails the row at once ({@code CLIENT_ERROR_4XX}). Anything else
  * (5xx, timeout, 429, database) is retried; on the last attempt the row fails
- * ({@code RETRIES_EXHAUSTED}). The task manager starts a job with {@code retryAttemptsRemaining} equal
- * to the number of retry durations and decrements it on each retry, so 0 means the last attempt.
+ * ({@code RETRIES_EXHAUSTED}). The task manager (1.0.11) starts a job with {@code retryAttemptsRemaining}
+ * equal to {@code max-attempts}, decrements it on each retry and never picks up a job at 0, so the attempts
+ * run with N, N-1, …, 1 remaining: <b>1 is the last attempt</b> (as {@code CheckIngestionStatusForAllDefendantsTask}).
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 @Task(FETCH_DOCUMENTS_BATCH)
 public class FetchDocumentsBatchTask implements ExecutableTask {
+
+    /** Retries left on the last attempt the task manager runs (it never picks up a job at 0). */
+    private static final int LAST_ATTEMPT_REMAINING = 1;
 
     private final ProgressionClient progressionClient;
     private final IdpcAvailabilityService idpcAvailabilityService;
@@ -143,10 +147,10 @@ public class FetchDocumentsBatchTask implements ExecutableTask {
                 job.batchNumber(), job.batchCount(), reason, cause, updated, job.caseIds());
     }
 
-    /** Null means the task manager gave no retry budget; treat it as "retries left" (never fail early). */
-    private static boolean isLastAttempt(final ExecutionInfo executionInfo) {
+    /** 1 remaining is the last attempt the task manager runs (see class doc); null counts as retries left. */
+    public static boolean isLastAttempt(final ExecutionInfo executionInfo) {
         final Integer remaining = executionInfo.getRetryAttemptsRemaining();
-        return remaining != null && remaining <= 0;
+        return remaining != null && remaining <= LAST_ATTEMPT_REMAINING;
     }
 
     private static Object statusOf(final RuntimeException error) {

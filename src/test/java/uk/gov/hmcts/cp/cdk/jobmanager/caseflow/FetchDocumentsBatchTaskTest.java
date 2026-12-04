@@ -174,12 +174,12 @@ class FetchDocumentsBatchTaskTest {
     }
 
     @Test
-    @DisplayName("UT-07: retryable error on the last attempt → FAILED RETRIES_EXHAUSTED, no retry, ERROR lists case IDs")
+    @DisplayName("UT-07: retryable error on the last attempt (1 remaining: the task manager never runs a job at 0) → FAILED RETRIES_EXHAUSTED, no retry, ERROR lists case IDs")
     void lastAttemptFails() {
         when(progressionClient.getCourtDocumentsForCases(anyList(), any()))
                 .thenThrow(new HttpServerErrorException(HttpStatus.BAD_GATEWAY));
 
-        final ExecutionInfo result = task.execute(executionInfo(0));
+        final ExecutionInfo result = task.execute(executionInfo(1));
 
         verify(documentFetchBatchRepository).markFailed(RUN_ID, BATCH_NUMBER, DocumentFetchFailureReason.RETRIES_EXHAUSTED);
         assertThat(result.getExecutionStatus()).isEqualTo(ExecutionStatus.COMPLETED);

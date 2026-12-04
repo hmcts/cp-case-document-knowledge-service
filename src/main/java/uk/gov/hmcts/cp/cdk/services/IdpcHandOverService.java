@@ -23,6 +23,8 @@ import jakarta.json.JsonObject;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * DD-43978 hand-over (design §7.8): for the new IDPCs of a completed nightly run, re-check "already
@@ -42,10 +44,13 @@ public class IdpcHandOverService {
     private final JobManagerService jobManagerService;
 
     /**
-     * Hands over the run's new IDPCs.
+     * Hands over the run's new IDPCs in its <b>own transaction</b>: if anything fails, every placeholder
+     * and RETRIEVE job of this hand-over is rolled back, so no placeholder is left without a RETRIEVE job
+     * (the task manager would otherwise commit the work done before a non-database error).
      *
      * @return the number of {@code RETRIEVE_MATERIAL_AND_UPLOAD} tasks created
      */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int handOver(final String requestId, final String cppuid, final List<IdpcDocumentSummary> documents) {
         final Map<UUID, List<IdpcDocumentSummary>> notHeldByCase = notHeldByCase(documents);
         final Map<UUID, LocalDate> hearingDateByCase = new LinkedHashMap<>();

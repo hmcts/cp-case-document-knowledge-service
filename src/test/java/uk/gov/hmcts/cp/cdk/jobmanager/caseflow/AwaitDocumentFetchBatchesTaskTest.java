@@ -148,11 +148,11 @@ class AwaitDocumentFetchBatchesTaskTest {
     }
 
     @Test
-    @DisplayName("UT-13: retries used up with a row PENDING → run fails; ERROR lists pending batches; rows untouched")
+    @DisplayName("UT-13: last attempt (1 remaining) with a row PENDING → run fails; ERROR lists pending batches; rows untouched")
     void retriesExhaustedWithPending() {
         stubRows(row(1, COMPLETED, 1), row(2, PENDING, 0), row(3, PENDING, 0));
 
-        final ExecutionInfo result = task.execute(executionInfo(0));
+        final ExecutionInfo result = task.execute(executionInfo(1));
 
         verifyNoInteractions(idpcHandOverService);
         assertThat(result.getExecutionStatus()).isEqualTo(ExecutionStatus.COMPLETED);
@@ -161,6 +161,24 @@ class AwaitDocumentFetchBatchesTaskTest {
                 assertThat(e.getFormattedMessage()).contains(RUN_FAILED_TEXT).containsPattern("2.*3"));
         verify(documentFetchBatchRepository, never()).markFailed(any(), anyInt(), any());
         verify(documentFetchBatchRepository, never()).markCompleted(any(), anyInt(), anyList(), anyInt());
+    }
+
+    @Test
+    @DisplayName("M1: hand-over throws (its transaction rolled back) → retried while attempts remain; on the last attempt the run fails with one ERROR")
+    void handOverFailureRetriesThenFailsRun() {
+        stubRows(row(1, COMPLETED, 1), row(2, COMPLETED, 0), row(3, COMPLETED, 0));
+        when(idpcHandOverService.handOver(any(), any(), anyList())).thenThrow(new IllegalStateException("synthetic"));
+
+        final ExecutionInfo retried = task.execute(executionInfo(200));
+        assertThat(retried.getExecutionStatus()).isEqualTo(ExecutionStatus.INPROGRESS);
+        assertThat(retried.isShouldRetry()).isTrue();
+        assertThat(errorLines()).isEmpty();
+
+        final ExecutionInfo last = task.execute(executionInfo(1));
+        assertThat(last.getExecutionStatus()).isEqualTo(ExecutionStatus.COMPLETED);
+        assertThat(last.isShouldRetry()).isFalse();
+        assertThat(errorLines()).singleElement().satisfies(e -> assertThat(e.getFormattedMessage())
+                .contains(RUN_FAILED_TEXT, "runId=" + RUN_ID, "handOverError=IllegalStateException", "outcome=RUN_FAILED"));
     }
 
     // ----- helpers -----
