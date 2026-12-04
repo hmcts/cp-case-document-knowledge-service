@@ -39,7 +39,9 @@
 
 - **Document types.** IDPC = `41be14e8-9df5-4b08-80b0-1e670bc80a5b` (`application-clients.yml`,
   `doc-type-id`). Non-IDPC = `99999999-9999-4999-8999-999999999999` (synthetic; anything other than the
-  IDPC type is dropped by the existing `ProgressionDtoMapper`).
+  IDPC type is dropped by the existing `ProgressionDtoMapper`). **v3.1:** the batch stubs match only when
+  `documentTypeId=<IDPC>` is sent, and return IDPC documents only (Progression filters), so IT-01 no
+  longer includes a non-IDPC document for case B.
 - **Hearing dates.** Fixed future dates (e.g. `2026-12-14`, `2026-12-15`); no real listing.
 
 ### 1.1 WireMock stub shapes (described; Stage 5 writes them)

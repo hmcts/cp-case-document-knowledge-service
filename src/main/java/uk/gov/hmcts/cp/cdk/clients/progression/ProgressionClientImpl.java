@@ -4,6 +4,7 @@ import uk.gov.hmcts.cp.cdk.clients.common.CQRSClientProperties;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.CourtDocumentSearchResponse;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.LatestMaterialInfo;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.UrlResponse;
+import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionBatchDtoMapper;
 import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionDtoMapper;
 
 import java.net.URI;
@@ -29,6 +30,8 @@ public class ProgressionClientImpl implements ProgressionClient {
     private final RestClient restClient;
     private final String cppuidHeader;
     private final ProgressionDtoMapper mapper;
+    private final ProgressionBatchDtoMapper batchMapper;
+    private final String idpcDocumentTypeId;
     private final String courtDocsPath;
     private final String materialContentPath;
     private final String acceptForCourtDocSearch;
@@ -38,10 +41,13 @@ public class ProgressionClientImpl implements ProgressionClient {
     public ProgressionClientImpl(final @Qualifier("cqrsRestClient") RestClient restClient,
                                  final CQRSClientProperties rootProps,
                                  final ProgressionClientConfig props,
-                                 final ProgressionDtoMapper mapper) {
+                                 final ProgressionDtoMapper mapper,
+                                 final ProgressionBatchDtoMapper batchMapper) {
         this.restClient = Objects.requireNonNull(restClient, "restClient");
         this.cppuidHeader = Objects.requireNonNull(rootProps.headers().cjsCppuid(), "cjsCppuidHeader");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
+        this.batchMapper = Objects.requireNonNull(batchMapper, "batchMapper");
+        this.idpcDocumentTypeId = Objects.requireNonNull(props.docTypeId(), "docTypeId");
         this.courtDocsPath = Objects.requireNonNull(props.courtDocsPath(), "courtDocsPath");
         this.materialContentPath = Objects.requireNonNull(props.materialContentPath(), "materialContentPath");
         this.acceptForCourtDocSearch = Objects.requireNonNull(props.acceptForCourtDocSearch(), "acceptForCourtDocSearch");
@@ -133,6 +139,7 @@ public class ProgressionClientImpl implements ProgressionClient {
         final URI uri = UriComponentsBuilder
                 .fromPath(courtDocsPath)
                 .queryParam("caseId", joinedCaseIds)
+                .queryParam("documentTypeId", idpcDocumentTypeId)
                 .build()
                 .toUri();
 
@@ -147,9 +154,10 @@ public class ProgressionClientImpl implements ProgressionClient {
             return List.of();
         }
 
+        // Progression has already filtered to the IDPC type (documentTypeId), so the batch mapper does not re-check it.
         // latest material per (case, defendant): the same defendant ID can appear on two cases of a batch
         return response.documentIndices().stream()
-                .map(mapper::mapToLatestMaterialInfo)
+                .map(batchMapper::mapToLatestMaterialInfo)
                 .flatMap(Optional::stream)
                 .filter(info -> info.defendantId() != null && firstCaseId(info) != null)
                 .collect(Collectors.toMap(

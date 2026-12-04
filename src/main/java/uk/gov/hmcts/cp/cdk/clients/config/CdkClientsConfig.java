@@ -9,6 +9,7 @@ import uk.gov.hmcts.cp.cdk.clients.hearing.mapper.HearingDtoMapper;
 import uk.gov.hmcts.cp.cdk.clients.progression.ProgressionClient;
 import uk.gov.hmcts.cp.cdk.clients.progression.ProgressionClientConfig;
 import uk.gov.hmcts.cp.cdk.clients.progression.ProgressionClientImpl;
+import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionBatchDtoMapper;
 import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionDtoMapper;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -39,7 +40,8 @@ public class CdkClientsConfig {
     public ProgressionClient progressionClient(@Qualifier("cqrsRestClient") final RestClient restClient,
                                                final CQRSClientProperties cqrsClientProperties,
                                                final ProgressionClientConfig props,
-                                               final ProgressionDtoMapper mapper) {
-        return new ProgressionClientImpl(restClient, cqrsClientProperties, props, mapper);
+                                               final ProgressionDtoMapper mapper,
+                                               final ProgressionBatchDtoMapper batchMapper) {
+        return new ProgressionClientImpl(restClient, cqrsClientProperties, props, mapper, batchMapper);
     }
 }

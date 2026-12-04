@@ -20,8 +20,8 @@ public class ProgressionQueryApiStub {
     public static final String APPLICATION_JSON = "application/json";
     /** Same IDPC type id as {@code application-clients.yml} {@code doc-type-id}. */
     public static final String IDPC_DOCUMENT_TYPE_ID = "41be14e8-9df5-4b08-80b0-1e670bc80a5b";
-    private static final String OTHER_DOCUMENT_TYPE_ID = "00000000-0000-4000-8000-0000000000aa";
     private static final String CASE_ID = "caseId";
+    private static final String DOCUMENT_TYPE_ID = "documentTypeId";
     private static final String CONTENT_TYPE = "Content-Type";
 
     public static void stubGetCourtDocumentsForAllDefendantsReturnsEmpty(final String caseId) {
@@ -34,7 +34,8 @@ public class ProgressionQueryApiStub {
                 ));
     }
 
-    // ----- DD-43978: batched court-document search (comma-joined caseId), priority 1 -----
+    // ----- DD-43978: batched court-document search (comma-joined caseId + documentTypeId=IDPC), priority 1 -----
+    // The stubs match only when CDKS sends the IDPC documentTypeId; Progression then returns only IDPC documents.
 
     /** Matches a batch of exactly these two case IDs, in either order. */
     public static String batchOf(final String first, final String second) {
@@ -46,6 +47,7 @@ public class ProgressionQueryApiStub {
         return stubFor(get(urlPathEqualTo(COURT_DOCUMENT_SEARCH_PATH))
                 .atPriority(1)
                 .withQueryParam(CASE_ID, matching(caseIdPattern))
+                .withQueryParam(DOCUMENT_TYPE_ID, equalTo(IDPC_DOCUMENT_TYPE_ID))
                 .willReturn(aResponse()
                         .withStatus(SC_OK)
                         .withHeader(CONTENT_TYPE, APPLICATION_JSON)
@@ -57,6 +59,7 @@ public class ProgressionQueryApiStub {
         return stubFor(get(urlPathEqualTo(COURT_DOCUMENT_SEARCH_PATH))
                 .atPriority(1)
                 .withQueryParam(CASE_ID, matching(caseIdPattern))
+                .withQueryParam(DOCUMENT_TYPE_ID, equalTo(IDPC_DOCUMENT_TYPE_ID))
                 .willReturn(aResponse().withStatus(status)));
     }
 
@@ -69,12 +72,14 @@ public class ProgressionQueryApiStub {
                 .whenScenarioStateIs(Scenario.STARTED)
                 .willSetStateTo("recovered")
                 .withQueryParam(CASE_ID, matching(caseIdPattern))
+                .withQueryParam(DOCUMENT_TYPE_ID, equalTo(IDPC_DOCUMENT_TYPE_ID))
                 .willReturn(aResponse().withStatus(firstStatus)));
         final StubMapping then = stubFor(get(urlPathEqualTo(COURT_DOCUMENT_SEARCH_PATH))
                 .atPriority(1)
                 .inScenario(scenario)
                 .whenScenarioStateIs("recovered")
                 .withQueryParam(CASE_ID, matching(caseIdPattern))
+                .withQueryParam(DOCUMENT_TYPE_ID, equalTo(IDPC_DOCUMENT_TYPE_ID))
                 .willReturn(aResponse()
                         .withStatus(SC_OK)
                         .withHeader(CONTENT_TYPE, APPLICATION_JSON)
@@ -85,11 +90,6 @@ public class ProgressionQueryApiStub {
     public static String idpcIndex(final String caseId, final String defendantId, final String courtDocumentId,
                                    final String materialId, final String uploadDateTime) {
         return documentIndex(caseId, defendantId, IDPC_DOCUMENT_TYPE_ID, courtDocumentId, materialId, uploadDateTime);
-    }
-
-    public static String nonIdpcIndex(final String caseId, final String defendantId, final String courtDocumentId,
-                                      final String materialId, final String uploadDateTime) {
-        return documentIndex(caseId, defendantId, OTHER_DOCUMENT_TYPE_ID, courtDocumentId, materialId, uploadDateTime);
     }
 
     private static String documentIndex(final String caseId, final String defendantId, final String typeId,

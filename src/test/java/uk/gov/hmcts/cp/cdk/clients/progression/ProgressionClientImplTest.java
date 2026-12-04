@@ -6,12 +6,14 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import uk.gov.hmcts.cp.cdk.clients.common.CQRSClientProperties;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.CourtDocumentSearchResponse;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.LatestMaterialInfo;
 import uk.gov.hmcts.cp.cdk.clients.progression.dto.UrlResponse;
+import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionBatchDtoMapper;
 import uk.gov.hmcts.cp.cdk.clients.progression.mapper.ProgressionDtoMapper;
 
 import java.net.URI;
@@ -39,6 +41,8 @@ class ProgressionClientImplTest {
     @Mock
     private ProgressionDtoMapper mapper;
     @Mock
+    private ProgressionBatchDtoMapper batchMapper;
+    @Mock
     private CQRSClientProperties rootProps;
     @Mock
     private CQRSClientProperties.Headers headers;
@@ -57,6 +61,7 @@ class ProgressionClientImplTest {
     private final String cppuidHeader = "cppuid";
     private final String courtDocsPath = "/court-docs";
     private final String materialPath = "/materials/{materialId}";
+    private final String idpcTypeId = "00000000-0000-0000-0000-0000000001dc";
 
     @BeforeEach
     void setUp() {
@@ -65,11 +70,12 @@ class ProgressionClientImplTest {
 
         when(props.courtDocsPath()).thenReturn(courtDocsPath);
         when(props.materialContentPath()).thenReturn(materialPath);
+        when(props.docTypeId()).thenReturn(idpcTypeId);
 
         when(props.acceptForCourtDocSearch()).thenReturn("json");
         when(props.acceptForMaterialContent()).thenReturn("json");
 
-        client = new ProgressionClientImpl(restClient, rootProps, props, mapper);
+        client = new ProgressionClientImpl(restClient, rootProps, props, mapper, batchMapper);
     }
 
     @Test
@@ -192,7 +198,7 @@ class ProgressionClientImplTest {
     // ----- DD-43978: getCourtDocumentsForCases (04-test-specs §3, UT-03) -----
 
     @Test
-    void getCourtDocumentsForCases_oneCommaJoinedCall_keepsLatestPerCaseAndDefendant() {
+    void getCourtDocumentsForCases_oneCommaJoinedCallWithIdpcTypeFilter_keepsLatestPerCaseAndDefendant() {
         final String caseA = "00000000-0000-0000-0000-00000000000a";
         final String caseB = "00000000-0000-0000-0000-00000000000b";
         final ZonedDateTime now = ZonedDateTime.now(ZoneId.of("UTC"));
@@ -205,11 +211,11 @@ class ProgressionClientImplTest {
         final List<CourtDocumentSearchResponse.DocumentIndex> indices = Stream.generate(() ->
                 new CourtDocumentSearchResponse.DocumentIndex(List.of(), mock(CourtDocumentSearchResponse.Document.class), List.of()))
                 .limit(5).toList();
-        when(mapper.mapToLatestMaterialInfo(indices.get(0))).thenReturn(Optional.of(aD1Old));
-        when(mapper.mapToLatestMaterialInfo(indices.get(1))).thenReturn(Optional.of(aD1New));
-        when(mapper.mapToLatestMaterialInfo(indices.get(2))).thenReturn(Optional.of(aD2));
-        when(mapper.mapToLatestMaterialInfo(indices.get(3))).thenReturn(Optional.of(bD1));
-        when(mapper.mapToLatestMaterialInfo(indices.get(4))).thenReturn(Optional.empty()); // non-IDPC
+        when(batchMapper.mapToLatestMaterialInfo(indices.get(0))).thenReturn(Optional.of(aD1Old));
+        when(batchMapper.mapToLatestMaterialInfo(indices.get(1))).thenReturn(Optional.of(aD1New));
+        when(batchMapper.mapToLatestMaterialInfo(indices.get(2))).thenReturn(Optional.of(aD2));
+        when(batchMapper.mapToLatestMaterialInfo(indices.get(3))).thenReturn(Optional.of(bD1));
+        when(batchMapper.mapToLatestMaterialInfo(indices.get(4))).thenReturn(Optional.empty()); // no material
         final CourtDocumentSearchResponse response = mock(CourtDocumentSearchResponse.class);
         when(response.documentIndices()).thenReturn(indices);
         mockRestClient();
@@ -221,11 +227,12 @@ class ProgressionClientImplTest {
         final ArgumentCaptor<URI> uri = ArgumentCaptor.forClass(URI.class);
         verify(uriSpec, times(1)).uri(uri.capture());
         assertThat(uri.getValue().getPath()).isEqualTo(courtDocsPath);
-        assertThat(uri.getValue().getRawQuery()).isEqualTo("caseId=" + caseA + "," + caseB);
+        assertThat(uri.getValue().getRawQuery()).isEqualTo("caseId=" + caseA + "," + caseB + "&documentTypeId=" + idpcTypeId);
         assertThat(uri.getValue().toString()).doesNotContain("%20", "%2C", "defendantId");
         verify(uriSpec).header(cppuidHeader, "user");
         verify(uriSpec).header(HttpHeaders.ACCEPT, "json");
         assertThat(result).containsExactlyInAnyOrder(aD1New, aD2, bD1);
+        verifyNoInteractions(mapper);
     }
 
     private static LatestMaterialInfo material(final String caseId, final String defendantId, final String materialId,

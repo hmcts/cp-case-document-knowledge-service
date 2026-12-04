@@ -11,8 +11,8 @@ import static java.util.UUID.randomUUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static uk.gov.hmcts.cp.cdk.stub.HearingQueryApiStub.stubGetHearingCasesForDayReturnsCases;
 import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.batchOf;
+import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.IDPC_DOCUMENT_TYPE_ID;
 import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.idpcIndex;
-import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.nonIdpcIndex;
 import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.stubCourtDocumentsForBatch;
 import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.stubCourtDocumentsForBatchFailsOnceThen;
 import static uk.gov.hmcts.cp.cdk.stub.ProgressionQueryApiStub.stubCourtDocumentsForBatchReturnsStatus;
@@ -87,8 +87,8 @@ class NightlyDiscoverySchedulerBatchDispatchLiveTest extends AbstractHttpLiveTes
     @DisplayName("IT-01: two batches; placeholder + RETRIEVE only for IDPC cases (A, D), only after both batches are COMPLETED")
     void twoBatches_handOverOnlyIdpcCases_afterAllCompleted() throws SQLException {
         stubs.add(stubCourtDocumentsForBatch(batchOf(caseA, caseB), 0,
-                idpcIndex(caseA, randomUUID().toString(), randomUUID().toString(), materialA, UPLOADED),
-                nonIdpcIndex(caseB, randomUUID().toString(), randomUUID().toString(), materialB, UPLOADED)));
+                // documentTypeId=IDPC is sent, so Progression returns nothing for B (it has no IDPC)
+                idpcIndex(caseA, randomUUID().toString(), randomUUID().toString(), materialA, UPLOADED)));
         stubs.add(stubCourtDocumentsForBatch(batchOf(caseC, caseD), 10_000,
                 idpcIndex(caseD, randomUUID().toString(), randomUUID().toString(), materialD, UPLOADED)));
 
@@ -120,6 +120,7 @@ class NightlyDiscoverySchedulerBatchDispatchLiveTest extends AbstractHttpLiveTes
                 .isNotEmpty()
                 .allSatisfy(r -> {
                     assertThat(r.getQueryParams()).doesNotContainKey("defendantId");
+                    assertThat(r.queryParameter("documentTypeId").values()).containsExactly(IDPC_DOCUMENT_TYPE_ID);
                     assertThat(r.getHeader("CJSCPPUID")).isNotBlank();
                 });
     }

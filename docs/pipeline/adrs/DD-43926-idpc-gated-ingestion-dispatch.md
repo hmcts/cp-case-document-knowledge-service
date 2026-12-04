@@ -16,11 +16,19 @@ Tickets: parent [DD-43976](https://hmcts.atlassian.net/browse/DD-43976) – see 
   - (−) It is still polling: a new IDPC is seen at the next discovery run.
 - **Not chosen:** one long task that loops over all batches (lost on restart, retries repeat finished batches, no rate control).
 
-## ADR-002: Type filter – Progression adds `sectionId`, tracked in DD-43977
+## ADR-002: Type filter – Progression `documentTypeId`, sent by the nightly batch call only
 
-- **Status:** Direction agreed; delivery tracked in [DD-43977](https://hmcts.atlassian.net/browse/DD-43977)
-- **Context:** Without a type filter, Progression returns every document type for every case in the batch, and CDKS drops all but the IDPC.
-- **Decision:** The Progression team adds a `sectionId`-based type filter to the batched query in their own service. Until it is live, CDKS calls without a filter and keeps its existing `ProgressionDtoMapper` type check. When it is live, CDKS adds the parameter behind its own toggle (DD-43977). This design does not specify the Progression change (design §6).
+- **Status:** Accepted (revised 04-Dec-2026); Progression delivery tracked in [DD-43977](https://hmcts.atlassian.net/browse/DD-43977)
+- **Context:** Without a type filter, Progression returns every document type for every case in the batch, and CDKS drops all but the IDPC. The Progression team has added an optional `documentTypeId` parameter (comma-separated UUIDs; applied in SQL for `caseId` searches; invalid value → 400) on branch `dev/DD-43926-courtdocumentsearch-documenttypeid-filter`.
+- **Decision:**
+  - Only the nightly batch call (`getCourtDocumentsForCases`, `FETCH_DOCUMENTS_BATCH`) sends `documentTypeId=<cqrs.client.progression.doc-type-id>`.
+  - Its response is mapped by a new `ProgressionBatchDtoMapper`, a copy of `ProgressionDtoMapper` without the type check. `ProgressionDtoMapper` and the per-case calls (intraday, nightly toggle-off path, "Process IDPC") are unchanged.
+  - **No separate CDKS toggle for the filter.** Progression is deployed first in each environment; only then is `cdk.ingestion.document-batch-dispatch.enabled` switched on.
+- **Consequences:**
+  - (+) Smaller responses; less per-document work in Progression; no type check needed in CDKS for batches.
+  - (−) If the batch toggle is switched on against an older Progression, the unknown parameter is most likely ignored and non-IDPC documents would be handed over. Mitigated by rollout order (design §9.3 step 1a); rollback is the batch toggle.
+  - (−) A misconfigured `doc-type-id` would get a 400, failing the whole nightly run.
+- **Not chosen:** a separate filter toggle falling back to the old mapper (more config for a one-off rollout ordering).
 
 ## ADR-003: Consume Progression document events from Azure Service Bus
 

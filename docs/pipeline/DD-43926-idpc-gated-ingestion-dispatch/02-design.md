@@ -19,6 +19,7 @@
 | v1 – 05-Nov-2026 | Batch call per 50 cases, CDKS filters IDPC from the full response |
 | v2 – 11-Nov-2026 | After architecture review: proposed a new Progression `documentTypeId` filter; one fetch task per batch creating RETRIEVE directly; Service Bus for Part 2 |
 | **v3 – 03-Dec-2026** | Refinement decisions (§7.12) applied. **Nightly discovery only.** Batch tasks only *find* IDPCs; one **wait task** creates RETRIEVE after all batches of the run finish, through the existing stagger/priority planner (ADR-004). Intraday unchanged. Progression change **removed from this paper**: the Progression team adds a `sectionId` type filter in their own service (DD-43977); until then CDKS calls the existing query without a filter. |
+| **v3.1 – 04-Dec-2026** | Progression filter delivered as **`documentTypeId`** (not `sectionId`) on branch `dev/DD-43926-courtdocumentsearch-documenttypeid-filter`. The nightly batch call now sends `documentTypeId=<IDPC type id>` and uses a copy of the mapper without the type check (`ProgressionBatchDtoMapper`). Intraday and “Process IDPC” keep `ProgressionDtoMapper` and send no filter. No separate toggle: deploy Progression first (§6, §9.3). |
 
 ---
 
@@ -42,7 +43,7 @@ of it finds nothing.
 | D1 | Approve **Part 1 for nightly discovery**: batches of 50 case IDs, one fetch task per batch (all in parallel), one wait task per run, then hand-over to RETRIEVE with the existing stagger and priority; any failed batch fails the whole run. | 7 |
 | D2 | Approve the CDKS table `document_fetch_batch` (one row per batch, all batches of a run share a `run_id`). | 7.5 |
 | D2a | Note the refinement decisions (all-or-nothing run, retries, no spacing, no unique index, no purge). | 7.12 |
-| D3 | Note that the **type filter** is owned by DD-43977: the Progression team adds a `sectionId` filter to the batch query in their service; CDKS adds the parameter once it is live. | 6 |
+| D3 | Note that the **type filter** is owned by DD-43977: the Progression team adds a `documentTypeId` filter to the batch query in their service; the nightly batch call sends it (v3.1). | 6 |
 | D4 | Note **Part 2** (Service Bus events) as the target design. **Deferred.** | 8 |
 
 ---
@@ -208,8 +209,8 @@ After the read, the same view applies these steps to **every document read**:
 | 353, 362 | `getPermittedGroups(...)`, `filterPermittedMaterial(...)` | Material-level user-group permission |
 | 369 | `sorted(Comparator.comparing(CourtDocument::getSeqNum))` | Stable order |
 
-The per-document cost (lines 338–369) is paid for **every** document type today. The type filter
-planned under DD-43977 (Section 6) would remove non-IDPC documents **before** this step.
+The per-document cost (lines 338–369) is paid for **every** document type today. The `documentTypeId`
+filter (DD-43977, Section 6) removes non-IDPC documents **before** this step, in the SQL query.
 
 **Step 5 – Repository: one SQL query for all cases in the batch.**
 File: `progression-viewstore/progression-viewstore-persistence/src/main/java/uk/gov/moj/cpp/prosecutioncase/persistence/repository/CourtDocumentRepository.java`, lines 36–38
@@ -250,7 +251,7 @@ jsonBuilder.add(CASE_ID_SEARCH_PARAM, caseIds.stream().map(UUID::toString).colle
 |---|---|---|---|
 | E1 | The list is split on `,` with **no trimming**. An ID with a space fails `UUID.fromString`, and the whole request fails. | `CourtDocumentQueryView.java:219-223` | CDKS joins IDs with `,` and no spaces (Section 7.4). |
 | E2 | Do **not** send `defendantId` in the batch call. With it, a different branch runs (`findByProsecutionCaseIdAndDefendantId`), and the master-defendant lookup works only for one case (`caseIdList.size() == 1`). | `CourtDocumentQueryView.java:265-296` | CDKS sends `caseId` only. |
-| E3 | Today Progression does **not** filter by type in this query. The response holds every document type. | Steps 4–5 (no type predicate) | CDKS keeps its existing type check until the DD-43977 filter is live (Section 6). |
+| E3 | Today Progression does **not** filter by type in this query. The response holds every document type. | Steps 4–5 (no type predicate) | Superseded (v3.1): Progression now accepts `documentTypeId`; the nightly batch call sends it (Section 6). |
 | E4 | There is no limit on the number of IDs in Progression code. The practical limits are the URL length (APIM) and the response size. | `CourtDocumentQueryView.java:219-223`, `CourtDocumentRepository.java:36` | Batch size is configurable (default 50). |
 | E5 | Permission lookups are made **once per request**, so batching also cuts Progression's own calls to user groups and reference data. | `CourtDocumentQueryView.java:227, 335` | Extra benefit, no action. |
 | E6 | A document linked to more than one case in the batch is returned only once. | `CourtDocumentQueryView.java:343` | When grouping, CDKS links the document to each `caseId` in its list. For IDPC there is only one (Step 6). |
@@ -276,19 +277,32 @@ This is why the filter is on the type ID and never on the name.
 
 ---
 
-## 6. Type filter – owned by DD-43977, not part of this design
+## 6. Type filter – Progression `documentTypeId` (DD-43977), used by the nightly batch call
 
-Today Progression returns **every document type** for each case (E3), and CDKS keeps only the IDPC
-through its existing type check in `ProgressionDtoMapper`.
+Without a filter, Progression returns **every document type** for each case (E3), and CDKS keeps only
+the IDPC through its type check in `ProgressionDtoMapper`.
 
-- The **Progression team** will add a type filter based on `sectionId` to the batched
-  `courtdocumentsearch` query **in their own service**. That work, and its analysis, is tracked in
-  [DD-43977](https://hmcts.atlassian.net/browse/DD-43977). This paper does not design it.
-- **Until it is live**, CDKS calls the existing query with no filter, exactly as the CHECK task does
-  today, and the existing CDKS type check keeps only IDPC documents. Part 1 already gives the batch and
-  rate-control gains.
-- **When it is live**, CDKS adds the `sectionId` parameter to the batch call (under DD-43977, behind its
-  own toggle). The response then holds IDPC only. Nothing else in Part 1 changes.
+- **Progression change (DD-43977, Progression team's repo):** branch
+  `dev/DD-43926-courtdocumentsearch-documenttypeid-filter` adds an optional **`documentTypeId`** query
+  parameter (one or more UUIDs, comma separated) to `courtdocumentsearch`. For `caseId` searches it is
+  applied in SQL (`findByProsecutionCaseIdsAndDocumentTypeIds`, `jsonb_extract_path_text(payload,
+  'documentTypeId')`) and again in memory for all search paths. Absent = all types (unchanged). An
+  invalid UUID returns **400**. Endpoint path, media type and response shape are unchanged.
+- **CDKS (DD-43978, v3.1):** only the nightly batch call (`ProgressionClient.getCourtDocumentsForCases`,
+  used by `FETCH_DOCUMENTS_BATCH`) sends `documentTypeId=<cqrs.client.progression.doc-type-id>`. Its
+  response is read by **`ProgressionBatchDtoMapper`**, a copy of `ProgressionDtoMapper` without the type
+  check, because Progression has already filtered.
+- **Unchanged:** `ProgressionDtoMapper` and the per-case calls (`getCourtDocuments`,
+  `getCourtDocumentsForAllDefendants`) used by intraday, the nightly toggle-off path and "Process IDPC"
+  send no filter and keep the CDKS type check.
+- **Deployment order (decision, 04-Dec-2026): no separate CDKS toggle for the filter.** An older
+  Progression would most likely ignore the unknown parameter and return every type, which the batch
+  mapper would not drop. So the Progression change must be deployed in an environment **before**
+  `cdk.ingestion.document-batch-dispatch.enabled` is switched on there.
+- **400 risk:** CDKS treats a 4xx (not 429) as a failed batch, which fails the whole run. The configured
+  `doc-type-id` must be a valid UUID (it is: `41be14e8-…`).
+- **Ask Progression:** confirm the query plan for the `documentTypeId` predicate (no index of its own; the
+  `caseId` predicate narrows rows first).
 
 ---
 
@@ -352,8 +366,8 @@ sequenceDiagram
   D->>TM: N batch jobs, all with the same start time (run in parallel)
   D->>TM: 1 wait job (runId, batchCount = N)
   par each batch job
-    F->>P: GET courtdocumentsearch?caseId=c1,…,c50
-    P-->>F: documents (all types until the DD-43977 filter is live)
+    F->>P: GET courtdocumentsearch?caseId=c1,…,c50&documentTypeId=<IDPC>
+    P-->>F: IDPC documents only (documentTypeId filter)
     F->>F: IDPC only, latest per (case, defendant), skip already held
     F->>DB: its row → COMPLETED + idpc_documents (or FAILED)
   end
@@ -567,8 +581,8 @@ Both retry settings are new fields in `JobManagerRetryProperties`, beside `defau
 - **Trade-off – no spacing:** batches hit APIM together; 429s are retried. Watch 429s when switching on.
 - **Trade-off – waiting:** RETRIEVE waits for the slowest batch (at most about 3 h 20 min). Nightly
   runs at 02:00, before court.
-- **Limit:** until the DD-43977 filter is live, Progression still returns every document type, and
-  CDKS drops the non-IDPC ones as today.
+- **Dependency:** the batch call relies on Progression's `documentTypeId` filter (§6); Progression must be
+  deployed first in each environment before the batch toggle is switched on.
 - **Limit:** still polling; intraday is unchanged. Part 2 removes the polling.
 
 ### 7.12 Refinement decisions (03-Dec-2026)
@@ -749,7 +763,7 @@ one run. The per-run report (§7.5) supports dashboards
 |---|---|---|---|
 | 0 – Baseline | – | Measure today: CHECK tasks against placeholders saved (DD-43977) | Baseline agreed |
 | 1 – Nightly batch | `cdk.ingestion.document-batch-dispatch.enabled` | Nightly uses batches + wait task. Watch 429s and run outcomes. | One release in production with no missed IDPC |
-| 2 – Type filter | DD-43977's own toggle | CDKS sends `sectionId` once Progression supports it | – |
+| 1a – Precondition | – | Progression `documentTypeId` change deployed in the environment (§6) | Before step 1 in that environment |
 | 3 – Events *(Part 2, deferred)* | – | – | – |
 
 **Rollback:** switch the toggle off and nightly returns to one CHECK task per case. The table is
@@ -762,7 +776,7 @@ additive, so no data change is needed. There is **no clean-up step**: the CHECK 
 | Team | Ask | Needed for |
 |---|---|---|
 | **Progression** | (a) Confirm the maximum supported number of `caseId` values for the system user. | Part 1 |
-| | (b) `sectionId` type filter on the batched query – tracked in DD-43977, not this paper. | Type filter |
+| | (b) `documentTypeId` filter on the batched query (DD-43977) – delivered on branch; deploy before the CDKS batch toggle is on; confirm query plan. | Part 1 |
 | | (c) Court document events on Azure Service Bus (§8.3). | Part 2 |
 | **APIM** | (a) Maximum URL length, which sets the batch size N. | Part 1 |
 | | (b) The rate limit on the Progression API: can it take all nightly batches at once (no spacing)? | Part 1 |
@@ -793,7 +807,7 @@ fails (all-or-nothing chosen). See ADR-004.
 | One batch fails | Low | No ingestion for the whole run that night | Next nightly run retries all cases; alert on `RUN_FAILED` |
 | A batch never finishes | Low | Run fails after about 3 h 20 min | Same as above |
 | Wait task fails | Low | RETRIEVE delayed one night | Placeholder saved only at hand-over, so nothing is hidden from the next run |
-| Large response while the type filter is not live | Medium | Slower calls | Batch size configurable; DD-43977 filter |
+| Batch toggle switched on before Progression `documentTypeId` is deployed | Low | Non-IDPC documents handed over | Rollout step 1a; switch the toggle off |
 | Batch tasks compete with ingestion for executor threads | Low | Slower ingestion during the run | Nightly runs at 02:00, before most ingestion |
 
 ## 13. Open questions for the forum

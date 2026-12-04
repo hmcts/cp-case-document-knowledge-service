@@ -28,7 +28,8 @@ public interface ProgressionClient {
 
     /**
      * DD-43978: one {@code courtdocumentsearch} call for up to N cases ({@code caseId} comma-joined, no
-     * spaces, no {@code defendantId}). Returns the latest IDPC material per (case, defendant).
+     * spaces, no {@code defendantId}) with {@code documentTypeId} set to the IDPC type, so Progression returns
+     * only IDPC documents. Returns the latest IDPC material per (case, defendant).
      *
      * @param caseIds the batch's case IDs
      * @return latest material info per (caseIds[0], defendantId); empty if none

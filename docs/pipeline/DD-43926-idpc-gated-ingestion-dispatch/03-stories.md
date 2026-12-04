@@ -11,7 +11,7 @@
 | Jira | What | Type | Status |
 |---|---|---|---|
 | [DD-43976](https://hmcts.atlassian.net/browse/DD-43976) | Parent – IDPC-gated ingestion (Part 1) | Parent | Raised |
-| [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) | **Progression type filter:** Progression team adds a `sectionId` filter in their service; CDKS adds the parameter once live; CHECK-task baseline | Spike / Analysis | Raised |
+| [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) | **Progression type filter:** Progression team adds a `documentTypeId` filter in their service (delivered on branch); CHECK-task baseline | Spike / Analysis | Raised |
 | [DD-43978](https://hmcts.atlassian.net/browse/DD-43978) | **CDKS only, nightly only:** batch fetch + wait task | Story | Raised – **this delivery** |
 
 No other tickets and **no other changes** in DD-43978: no unique index, no purge, no clean-up. The
@@ -39,17 +39,16 @@ toggle-off path) still use them.
 
 ---
 
-## DD-43977 — Progression type filter (`sectionId`) + baseline
+## DD-43977 — Progression type filter (`documentTypeId`) + baseline
 
 **Jira:** [DD-43977](https://hmcts.atlassian.net/browse/DD-43977) · Tracked separately; summarised here
 only so the dependency is clear. Not part of DD-43978.
 
-- The **Progression team** adds a type filter based on `sectionId` to the batched
-  `courtdocumentsearch` query, **in their own service and repo**.
-- **Until it is live**, CDKS calls the existing query with no filter, and its existing
-  `ProgressionDtoMapper` type check keeps only IDPC documents (design §6).
-- **When it is live**, CDKS adds the `sectionId` parameter to the batch call, behind its own toggle,
-  under DD-43977.
+- The **Progression team** adds an optional `documentTypeId` filter to the batched
+  `courtdocumentsearch` query, **in their own service and repo** (branch
+  `dev/DD-43926-courtdocumentsearch-documenttypeid-filter`).
+- CDKS's nightly batch call sends it under DD-43978 (design §6, v3.1). No separate toggle: Progression is
+  deployed first in each environment, then the batch toggle is switched on.
 - **Baseline:** per day, count the log lines `Created CHECK_IDPC_AVAILABILITY_ALL_DEFENDANTS` and
   `Saved CaseDocument placeholder` (counts only, no case data), so the gain can be shown later.
 
@@ -69,8 +68,9 @@ only so the dependency is clear. Not part of DD-43978.
 
 **Context**
 Uses the **same** Progression query and media type as `CheckIdpcAvailabilityAllDefendantsTask`, with a
-list of case IDs, and **no** type filter: the existing `ProgressionDtoMapper` type check keeps only IDPC
-documents (design §6; the filter is DD-43977). The new logic only decides which cases have a new IDPC.
+list of case IDs, plus `documentTypeId=<IDPC type id>` so Progression returns IDPC documents only. The
+response is read by `ProgressionBatchDtoMapper`, a copy of `ProgressionDtoMapper` without the type check;
+`ProgressionDtoMapper` itself is unchanged for intraday and "Process IDPC" (design §6, v3.1). The new logic only decides which cases have a new IDPC.
 From there, behaviour is as today.
 
 **Scope**
